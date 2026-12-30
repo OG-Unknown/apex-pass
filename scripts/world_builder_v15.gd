@@ -29,9 +29,12 @@ var total_len := 4070.0
 var road_grid: Dictionary = {}  # 2D spatial hash (16m cells) for fast zero-overlap prop culling
 
 var car_root: Node3D
+var car_tilt_pivot: Node3D
 var car_body: Node3D
 var road_mat: ShaderMaterial
 var hud: CanvasLayer
+var touch_controls: CanvasLayer
+var drift_fx: Node3D
 var env_sun_dir := Vector3(0.46, 0.24, -0.85).normalized()
 
 var cameras: Array[Camera3D] = []
@@ -42,6 +45,14 @@ var active_cam_idx := 0
 var car_s := 18.0
 var car_lat := 1.48
 var car_speed := 0.0
+var car_vel_lat := 0.0
+var car_drift_angle := 0.0
+var car_yaw_rate := 0.0
+var car_body_roll := 0.0
+var car_body_pitch := 0.0
+var car_slip := 0.0
+var show_touch_controls := false
+var demo_physics_mode := false
 var cur_lap := 1
 var lap_timer := 0.0
 var best_lap := 0.0
@@ -63,10 +74,14 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a == "--mobile":
 			mobile_4gb_mode = true
+		elif a == "--show-controls":
+			show_touch_controls = true
 		elif a == "--car=ferrari":
 			active_car = "ferrari"
 		elif a == "--car=porsche":
 			active_car = "porsche"
+	if mobile_4gb_mode or OS.has_feature("mobile") or DisplayServer.is_touchscreen_available():
+		show_touch_controls = true
 	print("APEX_PASS_V15_MODE: ", "MOBILE_4GB (GL Compatibility / LOD)" if mobile_4gb_mode else "ULTRA (Forward+ Vulkan)", " | CAR: ", active_car.to_upper())
 	rng.seed = 20261231
 	_build_closed_loop()
@@ -81,12 +96,14 @@ func _ready() -> void:
 	_build_start_finish_gantry()
 	_build_corner_chevrons()
 	_build_active_car()
+	_build_drift_fx()
 	_place_car_on_track(car_s, car_lat)
 	_build_cameras()
 	_build_photogrammetry_nature()
 	if not mobile_4gb_mode:
 		_build_rain_streaks()
 	_build_hud()
+	_build_touch_controls()
 	_build_post_overlay()
 	_apply_camera(0)
 	_update_road_car_uniforms()
@@ -1118,12 +1135,13 @@ func _build_active_car() -> void:
 		car_body = null
 	if car_root == null:
 		car_root = Node3D.new(); car_root.name = "HeroCar"; add_child(car_root)
+		car_tilt_pivot = Node3D.new(); car_tilt_pivot.name = "CarTiltPivot"; car_root.add_child(car_tilt_pivot)
 		var sp_shader := load("res://shaders/mist_card.gdshader")
 		for side in [-1.0, 1.0]:
 			var sm := ShaderMaterial.new(); sm.shader = sp_shader
 			sm.set_shader_parameter("fog_color", Color(0.76, 0.80, 0.86))
 			sm.set_shader_parameter("warm_color", Color(0.96, 0.86, 0.74))
-			sm.set_shader_parameter("opacity", 0.065)
+			sm.set_shader_parameter("opacity", 0.055)
 			sm.set_shader_parameter("warm_mix", 0.20)
 			var q := QuadMesh.new(); q.size = Vector2(0.82, 0.36)
 			var mi := MeshInstance3D.new(); mi.mesh = q
@@ -1131,11 +1149,14 @@ func _build_active_car() -> void:
 			mi.rotation.y = deg_to_rad(side * 16.0)
 			mi.material_override = sm
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			car_root.add_child(mi)
+			car_tilt_pivot.add_child(mi)
 	if active_car == "porsche":
 		_build_porsche()
 	else:
 		_build_ferrari()
+	if car_body != null and car_body.get_parent() == car_root:
+		car_root.remove_child(car_body)
+		car_tilt_pivot.add_child(car_body)
 
 
 func _upgrade_porsche_materials(node: Node, mats: Dictionary) -> void:
@@ -1395,17 +1416,64 @@ func _build_ferrari() -> void:
 	car_root.add_child(car_body)
 
 
+func _build_drift_fx() -> void:
+	drift_fx = load("res://scripts/drift_fx.gd").new()
+	drift_fx.name = "DriftFX"
+	add_child(drift_fx)
+
+
+func _build_touch_controls() -> void:
+	touch_controls = load("res://scripts/mobile_controls.gd").new()
+	touch_controls.name = "TouchControls"
+	touch_controls.visible = show_touch_controls
+	add_child(touch_controls)
+	if hud: hud.call("set_controls_shown", show_touch_controls)
+
+
+func _car_label() -> String:
+	return "PORSCHE 911 4S" if active_car == "porsche" else "FERRARI 458 SPIDER"
+
+
+func _set_active_car(car_name: String) -> void:
+	if active_car == car_name and car_body != null: return
+	active_car = car_name
+	_build_active_car()
+	_reset_car_dynamics()
+	_place_car_on_track(car_s, car_lat)
+	_update_road_car_uniforms()
+
+
+func _set_controls_visible(vis: bool) -> void:
+	show_touch_controls = vis
+	if touch_controls: touch_controls.visible = vis
+	if hud: hud.call("set_controls_shown", vis)
+
+
+func _reset_car_dynamics() -> void:
+	car_vel_lat = 0.0
+	car_drift_angle = 0.0
+	car_yaw_rate = 0.0
+	car_body_roll = 0.0
+	car_body_pitch = 0.0
+	car_slip = 0.0
+	if car_tilt_pivot:
+		car_tilt_pivot.rotation = Vector3.ZERO
+
+
 func _place_car_on_track(s: float, lat: float) -> void:
 	car_s = _wrap_s(s); car_lat = lat
 	var c := track_center(car_s); var r := track_right(car_s)
 	var f := track_tangent(car_s); var u := track_up(car_s)
 	var crown := 0.045 * (1.0 - pow(lat / (ROAD_WIDTH * 0.5), 2.0))
 	car_root.global_transform = Transform3D(Basis.looking_at(f, u), c + r * lat + u * crown)
+	if car_tilt_pivot:
+		car_tilt_pivot.rotation = Vector3(car_body_pitch, car_drift_angle, car_body_roll)
 
 
 func _update_road_car_uniforms() -> void:
-	var b := car_root.global_transform.basis
-	road_mat.set_shader_parameter("car_pos", car_root.global_position)
+	var ref_node: Node3D = car_tilt_pivot if car_tilt_pivot != null else car_root
+	var b := ref_node.global_transform.basis
+	road_mat.set_shader_parameter("car_pos", ref_node.global_position)
 	road_mat.set_shader_parameter("car_forward", -b.z.normalized())
 	road_mat.set_shader_parameter("car_right", b.x.normalized())
 
@@ -1441,7 +1509,7 @@ func _build_hud() -> void:
 	add_child(hud)
 	hud.call("set_track_loop", loop_pts, total_len, mobile_4gb_mode)
 	var b := car_root.global_transform.basis
-	hud.call("update_state", cur_lap, TOTAL_LAPS, lap_timer, best_lap, car_speed, car_root.global_position, -b.z.normalized(), race_finished)
+	hud.call("update_state", cur_lap, TOTAL_LAPS, lap_timer, best_lap, car_speed, car_root.global_position, -b.z.normalized(), race_finished, _car_label(), false)
 
 
 func _set_hud_visible(vis: bool) -> void:
@@ -1459,12 +1527,36 @@ func _apply_camera(idx: int) -> void:
 
 
 func _move_and_view(s: float, lat: float, cam_idx: int) -> void:
+	demo_physics_mode = false
+	_reset_car_dynamics()
+	car_speed = 0.0
 	_place_car_on_track(s, lat)
 	_update_road_car_uniforms()
 	_apply_camera(cam_idx)
+	if touch_controls:
+		touch_controls.call("set_visual_feedback", 0.0, 0.0, 0.0, false, 1.0)
 	if hud:
 		var b := car_root.global_transform.basis
-		hud.call("update_state", cur_lap, TOTAL_LAPS, lap_timer, best_lap, car_speed, car_root.global_position, -b.z.normalized(), race_finished)
+		hud.call("update_state", cur_lap, TOTAL_LAPS, lap_timer, best_lap, car_speed, car_root.global_position, -b.z.normalized(), race_finished, _car_label(), false)
+
+
+func _simulate_drift_demo(s_start: float, lat_start: float, initial_spd: float, steer_val: float, frames: int, cam_idx: int) -> void:
+	# Runs REAL drift physics + skid-mark stamping + dust emission so QA renders prove the live gameplay FX!
+	demo_physics_mode = true
+	if drift_fx: drift_fx.call("clear_marks")
+	_reset_car_dynamics()
+	car_speed = initial_spd
+	_place_car_on_track(s_start, lat_start)
+	_apply_camera(cam_idx)
+	for _i in range(frames):
+		_step_physics(1.0 / 60.0, 1.0, 0.0, steer_val, true)
+	if drift_fx:
+		drift_fx.call("burst_smoke_preview")
+	if touch_controls:
+		touch_controls.call("set_visual_feedback", steer_val, 1.0, 0.0, true, 1.0)
+	if hud:
+		var b := car_root.global_transform.basis
+		hud.call("update_state", cur_lap, TOTAL_LAPS, lap_timer + 14.25, best_lap, car_speed, car_root.global_position, -b.z.normalized(), race_finished, _car_label(), true)
 
 
 func _build_post_overlay() -> void:
@@ -1494,25 +1586,96 @@ func _unhandled_input(event: InputEvent) -> void:
 				active_car = "ferrari" if active_car == "porsche" else "porsche"
 				print("SWITCHED CAR TO: ", active_car.to_upper())
 				_build_active_car()
+			KEY_T:
+				_set_controls_visible(not show_touch_controls)
 			KEY_H:
 				if hud: hud.visible = not hud.visible
 			KEY_R:
 				cur_lap = 1; lap_timer = 0.0; next_sector = 1; race_finished = false; car_speed = 0.0
+				_reset_car_dynamics()
+				if drift_fx: drift_fx.call("clear_marks")
 				_place_car_on_track(18.0, 1.48); _update_road_car_uniforms()
 
 
-func _process(delta: float) -> void:
-	var throttle := Input.get_axis("ui_down", "ui_up")
-	var steer_in := Input.get_axis("ui_right", "ui_left")
-	if not race_finished:
-		lap_timer += delta
-	car_speed = clampf(car_speed + throttle * 30.0 * delta, -12.0, 74.0) if throttle != 0.0 else move_toward(car_speed, 0.0, 9.0 * delta)
-	if absf(car_speed) > 0.05:
+func _step_physics(delta: float, gas: float, brake: float, steer_in: float, handbrake: bool) -> void:
+	# Realistic arcade-sim AWD (Porsche 911 4S) vs RWD (Ferrari 458 Spider) drift physics!
+	var is_awd := active_car == "porsche"
+	var accel := 34.0 if is_awd else 31.0
+	var max_spd := 73.0 if is_awd else 78.0
+	var max_drift_rad := deg_to_rad(32.0 if is_awd else 38.0)
+
+	var throttle := gas - brake
+	if throttle > 0.01:
+		car_speed = minf(car_speed + gas * accel * delta, max_spd)
+	elif brake > 0.01:
+		if car_speed > 2.0:
+			car_speed = maxf(car_speed - brake * 42.0 * delta, 0.0)
+		else:
+			car_speed = maxf(car_speed - brake * 16.0 * delta, -12.0)
+	else:
+		car_speed = move_toward(car_speed, 0.0, 7.5 * delta)
+
+	if handbrake and car_speed > 6.0:
+		car_speed = move_toward(car_speed, 0.0, 9.0 * delta)
+
+	var spd_abs := absf(car_speed)
+	var spd_fac := clampf(spd_abs / 18.0, 0.0, 1.0)
+	var cur_idx := int(_sample_idx(car_s).x)
+	var road_c := loop_curv[cur_idx]
+
+	# Break rear grip naturally via handbrake OR high-speed sharp steering
+	var wants_drift := (handbrake and spd_abs > 10.0 and absf(steer_in) > 0.15) or (spd_abs > 26.0 and absf(steer_in) > 0.72 and brake > 0.1)
+	var target_slip_ang := -steer_in * (max_drift_rad if wants_drift else deg_to_rad(9.5)) * spd_fac
+	var yaw_resp := 4.4 if wants_drift else 6.8
+	car_drift_angle = lerpf(car_drift_angle, target_slip_ang, clampf(delta * yaw_resp, 0.0, 1.0))
+
+	# Lateral velocity combines steering direction + real centrifugal throw + drift tail slide
+	var steer_lat_target := steer_in * clampf(spd_abs * (0.24 if wants_drift else 0.17), 0.0, 8.8 if wants_drift else 6.4)
+	var cent_push := -road_c * car_speed * car_speed * (0.14 if is_awd else 0.18)
+	var lat_grip := 3.6 if wants_drift else 8.2
+	car_vel_lat = lerpf(car_vel_lat, steer_lat_target + clampf(cent_push, -5.0, 5.0), clampf(delta * lat_grip, 0.0, 1.0))
+
+	# Compute slip intensity (0..1) for skid marks, smoke, and HUD DRIFT flash
+	var raw_slip := absf(car_drift_angle) / maxf(0.01, max_drift_rad) * spd_fac
+	if handbrake and spd_abs > 10.0 and absf(steer_in) > 0.1:
+		raw_slip = maxf(raw_slip, 0.78)
+	car_slip = lerpf(car_slip, clampf(raw_slip, 0.0, 1.0), clampf(delta * 9.0, 0.0, 1.0))
+
+	# Weight transfer pitch (squat/dive) & cornering body roll
+	var target_pitch := clampf((gas * 0.018 - brake * 0.026) * (0.5 + 0.5 * spd_fac), -0.032, 0.022)
+	var target_roll := clampf(car_vel_lat * 0.011 + car_drift_angle * 0.045, -0.075, 0.075)
+	car_body_pitch = lerpf(car_body_pitch, target_pitch, clampf(delta * 7.5, 0.0, 1.0))
+	car_body_roll = lerpf(car_body_roll, target_roll, clampf(delta * 8.0, 0.0, 1.0))
+
+	if spd_abs > 0.05 or absf(car_vel_lat) > 0.05:
 		var prev_s := car_s
 		car_s = _wrap_s(car_s + car_speed * delta)
-		car_lat = clampf(car_lat - steer_in * clampf(absf(car_speed) * 0.16, 0.0, 6.2) * delta, -3.7, 3.7)
+		car_lat += car_vel_lat * delta
+		# Soft physical pushback against left granite curb & right steel guardrail
+		if car_lat > 3.78:
+			car_lat = 3.78; car_vel_lat = minf(car_vel_lat, -0.4); car_speed *= 0.992
+		elif car_lat < -3.78:
+			car_lat = -3.78; car_vel_lat = maxf(car_vel_lat, 0.4); car_speed *= 0.992
 		_place_car_on_track(car_s, car_lat)
 		_update_road_car_uniforms()
+
+		# Emit persistent skid marks + realistic tire smoke/dust from exact rear wheel contact points!
+		if drift_fx and car_tilt_pivot:
+			var road_u := track_up(car_s)
+			var wl := car_tilt_pivot.to_global(Vector3(-0.84, 0.0, 1.32))
+			var wr := car_tilt_pivot.to_global(Vector3(0.84, 0.0, 1.32))
+			var rc := track_center(car_s)
+			var rr := track_right(car_s)
+			for wp_idx in range(2):
+				var wp: Vector3 = wl if wp_idx == 0 else wr
+				var lat_w := (wp - rc).dot(rr)
+				var crown_w := 0.045 * (1.0 - pow(clampf(lat_w / (ROAD_WIDTH * 0.5), -1.0, 1.0), 2.0))
+				wp = rc + rr * lat_w + road_u * crown_w
+				if wp_idx == 0: wl = wp
+				else: wr = wp
+			var vel_w := track_tangent(car_s) * car_speed + rr * car_vel_lat
+			drift_fx.call("update_wheels", wl, wr, road_u, vel_w, car_slip, car_speed, absf(car_lat) > 3.15)
+
 		# 4-sector anti-cheat checkpoint progression for 3-lap race!
 		var frac := car_s / total_len
 		if next_sector == 1 and frac > 0.25 and frac < 0.45: next_sector = 2
@@ -1523,6 +1686,31 @@ func _process(delta: float) -> void:
 			lap_timer = 0.0; next_sector = 1; cur_lap += 1
 			if cur_lap > TOTAL_LAPS:
 				race_finished = true; cur_lap = TOTAL_LAPS
+
+
+func _process(delta: float) -> void:
+	if demo_physics_mode: return
+	var kb_gas := 1.0 if Input.is_action_pressed("ui_up") or Input.is_key_pressed(KEY_W) else 0.0
+	var kb_brake := 1.0 if Input.is_action_pressed("ui_down") or Input.is_key_pressed(KEY_S) else 0.0
+	var kb_steer := (1.0 if Input.is_action_pressed("ui_right") or Input.is_key_pressed(KEY_D) else 0.0) - (1.0 if Input.is_action_pressed("ui_left") or Input.is_key_pressed(KEY_A) else 0.0)
+	var kb_drift := Input.is_key_pressed(KEY_SPACE)
+
+	var tc_gas := float(touch_controls.get("gas_value")) if touch_controls and touch_controls.visible else 0.0
+	var tc_brake := float(touch_controls.get("brake_value")) if touch_controls and touch_controls.visible else 0.0
+	var tc_steer := float(touch_controls.get("steer_value")) if touch_controls and touch_controls.visible else 0.0
+	var tc_drift := bool(touch_controls.get("drift_pressed")) if touch_controls and touch_controls.visible else false
+
+	var gas := maxf(kb_gas, tc_gas)
+	var brake := maxf(kb_brake, tc_brake)
+	var steer_in := clampf(kb_steer + tc_steer, -1.0, 1.0)
+	var handbrake := kb_drift or tc_drift
+
+	if not race_finished:
+		lap_timer += delta
+	_step_physics(minf(delta, 0.05), gas, brake, steer_in, handbrake)
+
+	if touch_controls and touch_controls.visible:
+		touch_controls.call("set_visual_feedback", steer_in, gas, brake, handbrake, delta)
 	if hud:
 		var b := car_root.global_transform.basis
-		hud.call("update_state", cur_lap, TOTAL_LAPS, lap_timer, best_lap, car_speed, car_root.global_position, -b.z.normalized(), race_finished)
+		hud.call("update_state", cur_lap, TOTAL_LAPS, lap_timer, best_lap, car_speed, car_root.global_position, -b.z.normalized(), race_finished, _car_label(), car_slip > 0.32)

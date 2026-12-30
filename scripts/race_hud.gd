@@ -10,6 +10,9 @@ var speed_lbl: Label
 var gear_lbl: Label
 var mode_lbl: Label
 var map_ctrl: Control
+var speed_panel: PanelContainer
+var track_len_m := 4068.0
+var is_mobile_mode := false
 
 var track_pts_2d: PackedVector2Array = PackedVector2Array()
 var map_min := Vector2.ZERO
@@ -67,34 +70,35 @@ func _ready() -> void:
 	mode_lbl.add_theme_color_override("font_color", Color(0.55, 0.82, 0.70))
 	v.add_child(mode_lbl)
 
-	# Bottom-right clean Speedometer & Gear
-	var br := PanelContainer.new()
-	br.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	br.offset_left = -210; br.offset_top = -104
-	br.offset_right = -24; br.offset_bottom = -24
-	br.add_theme_stylebox_override("panel", sb)
-	hud_root.add_child(br)
+	# Bottom-right clean Speedometer & Gear (moves cleanly above metal pedals when touch controls are visible!)
+	speed_panel = PanelContainer.new()
+	speed_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	speed_panel.offset_left = -202; speed_panel.offset_top = -102
+	speed_panel.offset_right = -24; speed_panel.offset_bottom = -22
+	speed_panel.add_theme_stylebox_override("panel", sb)
+	hud_root.add_child(speed_panel)
 
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 14)
-	br.add_child(h)
+	speed_panel.add_child(h)
 
 	gear_lbl = Label.new()
 	gear_lbl.text = "N"
-	gear_lbl.add_theme_font_size_override("font_size", 36)
+	gear_lbl.add_theme_font_size_override("font_size", 32)
 	gear_lbl.add_theme_color_override("font_color", Color(0.98, 0.72, 0.24))
 	h.add_child(gear_lbl)
 
 	var sv := VBoxContainer.new()
+	sv.add_theme_constant_override("separation", 0)
 	h.add_child(sv)
 	speed_lbl = Label.new()
 	speed_lbl.text = "000"
-	speed_lbl.add_theme_font_size_override("font_size", 34)
+	speed_lbl.add_theme_font_size_override("font_size", 28)
 	speed_lbl.add_theme_color_override("font_color", Color(0.96, 0.99, 0.97))
 	sv.add_child(speed_lbl)
 	var unit := Label.new()
 	unit.text = "KM/H"
-	unit.add_theme_font_size_override("font_size", 11)
+	unit.add_theme_font_size_override("font_size", 10)
 	unit.add_theme_color_override("font_color", Color(0.65, 0.78, 0.72))
 	sv.add_child(unit)
 
@@ -112,7 +116,19 @@ func _ready() -> void:
 	mp.add_child(map_ctrl)
 
 
-func set_track_loop(pts: Array[Vector3], total_len_m: float, is_mobile: bool) -> void:
+func set_controls_shown(shown: bool) -> void:
+	if not speed_panel: return
+	if shown:
+		speed_panel.offset_left = -186; speed_panel.offset_right = -24
+		speed_panel.offset_top = -208; speed_panel.offset_bottom = -138
+	else:
+		speed_panel.offset_left = -186; speed_panel.offset_right = -24
+		speed_panel.offset_top = -94; speed_panel.offset_bottom = -22
+
+
+func set_track_loop(pts: Array[Vector3], total_len_m_in: float, is_mobile: bool) -> void:
+	track_len_m = total_len_m_in
+	is_mobile_mode = is_mobile
 	track_pts_2d.clear()
 	var mn := Vector2(1e9, 1e9); var mx := Vector2(-1e9, -1e9)
 	for i in range(0, pts.size(), 4):
@@ -121,11 +137,11 @@ func set_track_loop(pts: Array[Vector3], total_len_m: float, is_mobile: bool) ->
 		mn.x = minf(mn.x, v.x); mn.y = minf(mn.y, v.y)
 		mx.x = maxf(mx.x, v.x); mx.y = maxf(mx.y, v.y)
 	map_min = mn; map_max = mx
-	mode_lbl.text = "SERPENT'S CLOVER • %.1f KM • %s" % [total_len_m / 1000.0, "MOBILE 4GB" if is_mobile else "ULTRA"]
+	mode_lbl.text = "SERPENT'S CLOVER • %.1f KM • %s" % [track_len_m / 1000.0, "MOBILE 4GB" if is_mobile else "ULTRA"]
 	if map_ctrl: map_ctrl.queue_redraw()
 
 
-func update_state(lap: int, tot: int, lap_t: float, best_t: float, spd_mps: float, pos3: Vector3, fwd3: Vector3, finished: bool) -> void:
+func update_state(lap: int, tot: int, lap_t: float, best_t: float, spd_mps: float, pos3: Vector3, fwd3: Vector3, finished: bool, car_label: String = "", drift_active: bool = false) -> void:
 	cur_lap = lap; total_laps = tot; cur_time = lap_t; best_lap = best_t
 	cur_speed_kmh = absf(spd_mps) * 3.6
 	race_finished = finished
@@ -134,10 +150,14 @@ func update_state(lap: int, tot: int, lap_t: float, best_t: float, spd_mps: floa
 	if cur_speed_kmh < 2.0: gear_lbl.text = "N"
 	elif spd_mps < -0.5: gear_lbl.text = "R"
 	else: gear_lbl.text = str(clampi(int(cur_speed_kmh / 36.0) + 1, 1, 7))
+	gear_lbl.add_theme_color_override("font_color", Color(1.0, 0.42, 0.24) if drift_active else Color(0.98, 0.72, 0.24))
 	speed_lbl.text = "%03d" % int(cur_speed_kmh)
 	lap_lbl.text = "FINISH!" if finished else ("LAP  %d / %d" % [mini(lap, tot), tot])
 	var b_str := "--:--.--" if best_t <= 0.0 else _fmt_time(best_t)
 	time_lbl.text = "%s   BEST %s" % [_fmt_time(lap_t), b_str]
+	if car_label != "":
+		var drift_tag := " • DRIFT" if drift_active else ""
+		mode_lbl.text = "%s • %.1f KM • %s%s" % [car_label, track_len_m / 1000.0, "MOBILE" if is_mobile_mode else "ULTRA", drift_tag]
 	if map_ctrl: map_ctrl.queue_redraw()
 
 
