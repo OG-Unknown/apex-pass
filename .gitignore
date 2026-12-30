@@ -1,0 +1,17 @@
+# Godot 4 generated cache & exports
+.godot/
+*.translation
+export_presets.cfg
+
+# Rendered QA screenshots & temp files
+renders*/
+*.zip
+*.log
+__pycache__/
+
+# Unimported CC0 source downloads
+assets/cc0/
+
+# OS files
+.DS_Store
+Thumbs.db

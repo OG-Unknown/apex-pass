@@ -1,0 +1,1328 @@
+extends Node3D
+
+## Apex Pass V15 — Complete ~4.07 km Closed Circuit ("Serpent's Clover") + 3-Lap Race
+## - Hyper-real 2-layer ridged multifractal North Cascades massifs with tri-planar rock normals,
+##   scree gullies, snow couloirs, golden-sun/blue-shadow snow, and continuous valley basin floor
+## - Closed non-intersecting 4.07 km spline loop (min self-clearance ~93m, max grade ~7.0%)
+##   with banking, wet checkered Start/Finish line, alpine steel truss gantry, corner chevrons,
+##   solid mossy left granite curb + amber guide posts, sunken dark creek, and closed 3D right rail
+## - Fast 2D spatial hash ensuring ZERO trees/boulders ever overlap neighboring track lobes!
+## - Playable 3-lap race controller with sector checkpoints, best-lap timer, HUD & minimap
+## - Dual quality preset (`--mobile` CLI flag): Ultra Forward+ Vulkan vs 4 GB RAM Mobile GL Compatibility
+##   (full-detail car body normals + LEDs/grills/plate + near-identical wet puddle reflections!)
+
+const ROAD_WIDTH := 9.8
+const TOTAL_LAPS := 3
+const SAMPLE_N := 1024
+
+@export var mobile_4gb_mode := false
+
+var loop_pts: Array[Vector3] = []
+var loop_tan: Array[Vector3] = []
+var loop_right: Array[Vector3] = []
+var loop_up: Array[Vector3] = []
+var loop_bank: Array[float] = []
+var loop_curv: Array[float] = []
+var loop_s: Array[float] = []
+var total_len := 4070.0
+var road_grid: Dictionary = {}  # 2D spatial hash (16m cells) for fast zero-overlap prop culling
+
+var car_root: Node3D
+var car_body: Node3D
+var road_mat: ShaderMaterial
+var hud: CanvasLayer
+var env_sun_dir := Vector3(0.46, 0.24, -0.85).normalized()
+
+var cameras: Array[Camera3D] = []
+var aerial_cam: Camera3D
+var cam_world_positions: Array[Vector3] = []
+var active_cam_idx := 0
+
+var car_s := 18.0
+var car_lat := 1.48
+var car_speed := 0.0
+var cur_lap := 1
+var lap_timer := 0.0
+var best_lap := 0.0
+var race_finished := false
+var next_sector := 1
+var rng := RandomNumberGenerator.new()
+
+const CAM_CONFIGS := [
+	{"local_pos": Vector3(1.65, 1.42, 5.55), "look_local": Vector3(0.38, 0.85, -18.0), "fov": 45.0},
+	{"local_pos": Vector3(-1.35, 0.96, 4.05), "look_local": Vector3(0.0, 0.62, 1.6), "fov": 36.0},
+	{"local_pos": Vector3(-2.90, 1.08, -4.75), "look_local": Vector3(0.0, 0.62, 0.25), "fov": 41.0},
+	{"local_pos": Vector3(2.5, 4.2, 11.8), "look_local": Vector3(0.8, 1.3, -18.0), "fov": 48.0},
+	{"local_pos": Vector3(2.25, 0.58, 4.45), "look_local": Vector3(0.45, 0.42, 0.20), "fov": 36.0},
+	{"local_pos": Vector3(-3.80, 1.85, 9.20), "look_local": Vector3(-6.80, 0.25, -14.00), "fov": 46.0},
+]
+
+
+func _ready() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a == "--mobile":
+			mobile_4gb_mode = true
+	print("APEX_PASS_V15_MODE: ", "MOBILE_4GB (GL Compatibility / LOD)" if mobile_4gb_mode else "ULTRA (Forward+ Vulkan)")
+	rng.seed = 20261231
+	_build_closed_loop()
+	_setup_environment()
+	_build_valley_basin()
+	_build_alpine_massifs()
+	_build_road()
+	_build_terrain()
+	_build_left_stone_curb()
+	_build_roadside_stream()
+	_build_guardrail()
+	_build_start_finish_gantry()
+	_build_corner_chevrons()
+	_build_ferrari()
+	_place_car_on_track(car_s, car_lat)
+	_build_cameras()
+	_build_photogrammetry_nature()
+	if not mobile_4gb_mode:
+		_build_rain_streaks()
+	_build_hud()
+	_build_post_overlay()
+	_apply_camera(0)
+	_update_road_car_uniforms()
+
+
+func _build_closed_loop() -> void:
+	# Scaled 1.22x Serpent's Clover (~4.07 km closed circuit, min clearance ~93m, max grade ~7.0%)
+	var sc := 1.22
+	var raw := [
+		Vector3(0, 0, 0),
+		Vector3(0, 4, -170),
+		Vector3(12, 12, -340),
+		Vector3(105, 22, -470),
+		Vector3(255, 32, -490),
+		Vector3(360, 40, -370),
+		Vector3(280, 46, -250),
+		Vector3(195, 50, -165),
+		Vector3(270, 54, -55),
+		Vector3(430, 58, -90),
+		Vector3(560, 62, -210),
+		Vector3(680, 66, -120),
+		Vector3(670, 62, 60),
+		Vector3(520, 52, 165),
+		Vector3(370, 42, 95),
+		Vector3(265, 30, 195),
+		Vector3(310, 22, 360),
+		Vector3(195, 14, 455),
+		Vector3(45, 8, 390),
+		Vector3(-10, 3, 210),
+	]
+	var ctrl: Array[Vector3] = []
+	for p in raw:
+		ctrl.append(Vector3(p.x * sc, p.y, p.z * sc))
+
+	var m := ctrl.size()
+	loop_pts.resize(SAMPLE_N)
+	for k in range(SAMPLE_N):
+		var u := (float(k) / float(SAMPLE_N)) * float(m)
+		var i := int(u) % m
+		var t := u - float(int(u))
+		var p0 := ctrl[(i - 1 + m) % m]; var p1 := ctrl[i]
+		var p2 := ctrl[(i + 1) % m]; var p3 := ctrl[(i + 2) % m]
+		var t2 := t * t; var t3 := t2 * t
+		loop_pts[k] = 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
+
+	# Arc lengths, tangents, curvature & banking
+	loop_s.resize(SAMPLE_N); loop_tan.resize(SAMPLE_N); loop_right.resize(SAMPLE_N)
+	loop_up.resize(SAMPLE_N); loop_bank.resize(SAMPLE_N); loop_curv.resize(SAMPLE_N)
+	var acc := 0.0
+	for k in range(SAMPLE_N):
+		loop_s[k] = acc
+		acc += loop_pts[k].distance_to(loop_pts[(k + 1) % SAMPLE_N])
+		var cell := Vector2i(int(floor(loop_pts[k].x / 16.0)), int(floor(loop_pts[k].z / 16.0)))
+		if not road_grid.has(cell): road_grid[cell] = []
+		road_grid[cell].append(loop_pts[k])
+	total_len = acc
+
+	for k in range(SAMPLE_N):
+		var pm := loop_pts[(k - 1 + SAMPLE_N) % SAMPLE_N]
+		var pn := loop_pts[(k + 1) % SAMPLE_N]
+		var f := (pn - pm).normalized()
+		var r := f.cross(Vector3.UP).normalized()
+		# Signed horizontal curvature
+		var f_prev := (loop_pts[k] - pm).normalized()
+		var f_next := (pn - loop_pts[k]).normalized()
+		var dlen := maxf(0.1, loop_pts[k].distance_to(pm))
+		var signed_c := f_prev.cross(f_next).y / dlen
+		loop_curv[k] = signed_c
+		var bank_ang := clampf(signed_c * 3.8, deg_to_rad(-4.0), deg_to_rad(4.0))
+		loop_bank[k] = bank_ang
+		var r_b := r.rotated(f, bank_ang).normalized()
+		loop_tan[k] = f
+		loop_right[k] = r_b
+		loop_up[k] = r_b.cross(f).normalized()
+	print("CLOSED_LOOP_LENGTH: %.1f m (%.2f km)" % [total_len, total_len / 1000.0])
+
+
+func _wrap_s(s: float) -> float:
+	var w := fmod(s, total_len)
+	return w + total_len if w < 0.0 else w
+
+
+func _sample_idx(s: float) -> Vector2:
+	var ws := _wrap_s(s)
+	var lo := 0; var hi := SAMPLE_N - 1
+	while lo < hi:
+		var mid := (lo + hi + 1) >> 1
+		if loop_s[mid] <= ws: lo = mid
+		else: hi = mid - 1
+	var nxt := (lo + 1) % SAMPLE_N
+	var seg_l := (total_len - loop_s[lo]) if nxt == 0 else (loop_s[nxt] - loop_s[lo])
+	var t := clampf((ws - loop_s[lo]) / maxf(0.001, seg_l), 0.0, 1.0)
+	return Vector2(float(lo), t)
+
+
+func track_center(s: float) -> Vector3:
+	var it := _sample_idx(s); var i := int(it.x); var nxt := (i + 1) % SAMPLE_N
+	return loop_pts[i].lerp(loop_pts[nxt], it.y)
+
+
+func track_tangent(s: float) -> Vector3:
+	var it := _sample_idx(s); var i := int(it.x); var nxt := (i + 1) % SAMPLE_N
+	return loop_tan[i].lerp(loop_tan[nxt], it.y).normalized()
+
+
+func track_right(s: float) -> Vector3:
+	var it := _sample_idx(s); var i := int(it.x); var nxt := (i + 1) % SAMPLE_N
+	return loop_right[i].lerp(loop_right[nxt], it.y).normalized()
+
+
+func track_up(s: float) -> Vector3:
+	var it := _sample_idx(s); var i := int(it.x); var nxt := (i + 1) % SAMPLE_N
+	return loop_up[i].lerp(loop_up[nxt], it.y).normalized()
+
+
+func _is_near_any_road(p: Vector3, min_d: float) -> bool:
+	var cx := int(floor(p.x / 16.0)); var cz := int(floor(p.z / 16.0))
+	var r := int(ceil(min_d / 16.0))
+	var md2 := min_d * min_d
+	for dx in range(-r, r + 1):
+		for dz in range(-r, r + 1):
+			var key := Vector2i(cx + dx, cz + dz)
+			if road_grid.has(key):
+				for rp in road_grid[key]:
+					var ex: float = p.x - rp.x; var ez: float = p.z - rp.z
+					if ex * ex + ez * ez < md2:
+						return true
+	return false
+
+
+func _is_near_cam(p: Vector3, min_d: float) -> bool:
+	for cp in cam_world_positions:
+		if p.distance_to(cp) < min_d:
+			return true
+	return false
+
+
+func _tex_path(ultra: String, mob: String) -> String:
+	return mob if mobile_4gb_mode else ultra
+
+
+func _setup_environment() -> void:
+	var sky_mat := ShaderMaterial.new()
+	sky_mat.shader = load("res://shaders/sky_v11.gdshader")
+	sky_mat.set_shader_parameter("sky_tex", load(_tex_path("res://assets/textures_v11/sky_panorama_v11.jpg", "res://assets/textures_mobile/sky_panorama_m.jpg")))
+	sky_mat.set_shader_parameter("sun_dir", env_sun_dir)
+	sky_mat.set_shader_parameter("base_energy", 1.12)
+	sky_mat.set_shader_parameter("hdr_sun_boost", 4.6 if mobile_4gb_mode else 4.9)
+
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	sky.radiance_size = Sky.RADIANCE_SIZE_256 if mobile_4gb_mode else Sky.RADIANCE_SIZE_512
+
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.sky_rotation = Vector3(0.0, deg_to_rad(-16.0), 0.0)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 0.94
+	env.ambient_light_energy = 1.48 if mobile_4gb_mode else 1.40
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_exposure = 1.08
+	env.tonemap_white = 1.56
+
+	if mobile_4gb_mode:
+		env.ssr_enabled = false
+		env.ssao_enabled = false
+		env.ssil_enabled = false
+		env.volumetric_fog_enabled = false
+		env.glow_enabled = true
+		env.glow_intensity = 0.24
+		env.glow_strength = 0.54
+		env.glow_bloom = 0.04
+		env.glow_hdr_threshold = 1.24
+		env.fog_enabled = true
+		env.fog_light_color = Color(0.28, 0.34, 0.42)
+		env.fog_light_energy = 0.72
+		env.fog_sun_scatter = 0.54
+		env.fog_density = 0.00055
+		env.fog_aerial_perspective = 0.44
+		env.fog_sky_affect = 0.04
+	else:
+		env.ssr_enabled = true
+		env.ssr_max_steps = 96
+		env.ssr_fade_in = 0.04
+		env.ssr_fade_out = 2.0
+		env.ssr_depth_tolerance = 0.14
+		env.ssao_enabled = true
+		env.ssao_radius = 1.25
+		env.ssao_intensity = 2.6
+		env.ssao_power = 1.5
+		env.ssao_detail = 0.80
+		env.ssil_enabled = true
+		env.ssil_radius = 3.2
+		env.ssil_intensity = 0.95
+		env.glow_enabled = true
+		env.glow_intensity = 0.26
+		env.glow_strength = 0.60
+		env.glow_bloom = 0.05
+		env.glow_hdr_threshold = 1.22
+		env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+		env.volumetric_fog_enabled = true
+		env.volumetric_fog_density = 0.00034
+		env.volumetric_fog_albedo = Color(0.66, 0.74, 0.84)
+		env.volumetric_fog_emission = Color(0.015, 0.025, 0.044)
+		env.volumetric_fog_anisotropy = 0.68
+		env.volumetric_fog_length = 280.0
+		env.fog_enabled = true
+		env.fog_light_color = Color(0.26, 0.33, 0.44)
+		env.fog_light_energy = 0.56
+		env.fog_sun_scatter = 0.42
+		env.fog_density = 0.00022
+		env.fog_aerial_perspective = 0.38
+		env.fog_sky_affect = 0.02
+
+	var we := WorldEnvironment.new(); we.environment = env; add_child(we)
+
+	var sun := DirectionalLight3D.new()
+	sun.light_color = Color(1.0, 0.77, 0.50)
+	sun.light_energy = 2.45
+	sun.light_volumetric_fog_energy = 1.85
+	sun.shadow_enabled = true
+	sun.shadow_bias = 0.045 if mobile_4gb_mode else 0.03
+	sun.shadow_normal_bias = 1.65 if mobile_4gb_mode else 1.25
+	sun.shadow_blur = 1.35
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if mobile_4gb_mode else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 100.0 if mobile_4gb_mode else 195.0
+	sun.look_at_from_position(env_sun_dir * 120.0, Vector3.ZERO, Vector3.UP)
+	add_child(sun)
+
+	var fill := DirectionalLight3D.new()
+	fill.light_color = Color(0.56, 0.74, 0.98)
+	fill.light_energy = 1.18
+	fill.shadow_enabled = false
+	fill.look_at_from_position(Vector3(-60.0, 62.0, 60.0), Vector3.ZERO, Vector3.UP)
+	add_child(fill)
+
+
+func _hash21(px: float, pz: float) -> float:
+	var h := sin(px * 127.1 + pz * 311.7) * 43758.5453123
+	return h - floor(h)
+
+
+func _vnoise(px: float, pz: float) -> float:
+	var ix: float = floorf(px); var iz: float = floorf(pz)
+	var fx: float = px - ix; var fz: float = pz - iz
+	var ux: float = fx * fx * (3.0 - 2.0 * fx)
+	var uz: float = fz * fz * (3.0 - 2.0 * fz)
+	var a: float = _hash21(ix, iz); var b: float = _hash21(ix + 1.0, iz)
+	var c: float = _hash21(ix, iz + 1.0); var d: float = _hash21(ix + 1.0, iz + 1.0)
+	return lerpf(lerpf(a, b, ux), lerpf(c, d, ux), uz)
+
+
+func _fbm2(px: float, pz: float, octs: int = 4) -> float:
+	var v := 0.0; var a := 0.5; var x := px; var z := pz
+	for _o in range(octs):
+		v += a * _vnoise(x, z)
+		var nx := 0.80 * x - 0.60 * z
+		var nz := 0.60 * x + 0.80 * z
+		x = nx * 2.07; z = nz * 2.07; a *= 0.5
+	return v
+
+
+func _ridged_h(px: float, pz: float, freq: float) -> float:
+	var h := 0.0; var amp := 0.52; var wt := 1.0
+	var x := px * freq; var z := pz * freq
+	for _o in range(5):
+		var n := 1.0 - absf(_vnoise(x, z) * 2.0 - 1.0)
+		n = n * n * wt
+		wt = clampf(n * 1.9, 0.25, 1.0)
+		h += amp * n
+		var nx := 0.80 * x - 0.60 * z
+		var nz := 0.60 * x + 0.80 * z
+		x = nx * 2.13; z = nz * 2.13; amp *= 0.49
+	return h
+
+
+func _valley_height(px: float, pz: float) -> float:
+	var cx := 340.0; var cz := -40.0
+	var dx := px - cx; var dz := pz - cz
+	var dist := sqrt(dx * dx + dz * dz)
+	var roll := (_fbm2(px * 0.0042, pz * 0.0042, 4) - 0.5) * 34.0 + (_ridged_h(px, pz, 0.006) - 0.35) * 22.0
+	# Keep central circuit basin low below road (-18..-34m) then rise into rolling forested hills approaching foothills!
+	var rim := smoothstep_val(560.0, 1180.0, dist)
+	var base_y := lerpf(-22.0, 18.0, rim) + roll * lerpf(0.28, 1.05, rim)
+	# Dip safely underneath any nearby track sample so basin NEVER pokes through road/creek!
+	var cell_x := int(floorf(px / 16.0)); var cell_z := int(floorf(pz / 16.0))
+	for ox in range(-2, 3):
+		for oz in range(-2, 3):
+			var key := Vector2i(cell_x + ox, cell_z + oz)
+			if road_grid.has(key):
+				for rp in road_grid[key]:
+					var rpv: Vector3 = rp
+					var d2: float = (px - rpv.x) * (px - rpv.x) + (pz - rpv.z) * (pz - rpv.z)
+					if d2 < 34.0 * 34.0:
+						var safe_y: float = rpv.y - 4.8
+						if base_y > safe_y:
+							base_y = safe_y
+	return base_y
+
+
+func smoothstep_val(edge0: float, edge1: float, x: float) -> float:
+	var t := clampf((x - edge0) / maxf(0.0001, edge1 - edge0), 0.0, 1.0)
+	return t * t * (3.0 - 2.0 * t)
+
+
+func _build_valley_basin() -> void:
+	# Sculpted continuous forested alpine valley floor rising cleanly into foothills (ZERO flat beige void!)
+	var center := Vector3(340.0, 0.0, -40.0)
+	var size := 4200.0
+	var grid_n := 72 if mobile_4gb_mode else 108
+	var verts := PackedVector3Array(); verts.resize((grid_n + 1) * (grid_n + 1))
+	for iz in range(grid_n + 1):
+		var pz := center.z + (float(iz) / grid_n - 0.5) * size
+		for ix in range(grid_n + 1):
+			var px := center.x + (float(ix) / grid_n - 0.5) * size
+			verts[iz * (grid_n + 1) + ix] = Vector3(px, _valley_height(px, pz), pz)
+
+	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for iz in range(grid_n):
+		for ix in range(grid_n):
+			var a := iz * (grid_n + 1) + ix; var b := a + 1
+			var c_i := (iz + 1) * (grid_n + 1) + ix; var d_i := c_i + 1
+			st.add_vertex(verts[a]); st.add_vertex(verts[b]); st.add_vertex(verts[d_i])
+			st.add_vertex(verts[a]); st.add_vertex(verts[d_i]); st.add_vertex(verts[c_i])
+	st.generate_normals()
+
+	var mmat := ShaderMaterial.new()
+	mmat.shader = load("res://shaders/alpine_terrain_v14.gdshader")
+	mmat.set_shader_parameter("is_valley", 1.0)
+	mmat.set_shader_parameter("rock_albedo", load(_tex_path("res://assets/textures_v10/mossy_rock_diffuse.jpg", "res://assets/textures_mobile/mossy_rock_diffuse.jpg")))
+	mmat.set_shader_parameter("rock_normal", load(_tex_path("res://assets/textures_v10/mossy_rock_nor_gl.jpg", "res://assets/textures_mobile/mossy_rock_nor_gl.jpg")))
+	mmat.set_shader_parameter("rock_disp", load(_tex_path("res://assets/textures_v10/mossy_rock_displacement.jpg", "res://assets/textures_mobile/mossy_rock_displacement.jpg")))
+	mmat.set_shader_parameter("forest_albedo", load(_tex_path("res://assets/textures_v11/brown_mud_leaves_01_diffuse.jpg", "res://assets/textures_mobile/brown_mud_leaves_01_diffuse.jpg")))
+	mmat.set_shader_parameter("forest_normal", load(_tex_path("res://assets/textures_v11/brown_mud_leaves_01_nor_gl.jpg", "res://assets/textures_mobile/brown_mud_leaves_01_nor_gl.jpg")))
+	mmat.set_shader_parameter("gravel_albedo", load(_tex_path("res://assets/textures_v11/leaf_scattered_gravel_diffuse.jpg", "res://assets/textures_mobile/leaf_scattered_gravel_diffuse.jpg")))
+	mmat.set_shader_parameter("gravel_normal", load(_tex_path("res://assets/textures_v11/leaf_scattered_gravel_nor_gl.jpg", "res://assets/textures_mobile/leaf_scattered_gravel_nor_gl.jpg")))
+	var mi := MeshInstance3D.new(); mi.name = "ValleyBasin"; mi.mesh = st.commit(); mi.material_override = mmat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+
+func _build_alpine_massifs() -> void:
+	# 2-layer hyper-realistic jagged North Cascades / Dolomites mountain rings surrounding the 4.07 km circuit!
+	var center := Vector3(340.0, -30.0, -40.0)
+	var rock_alb = load(_tex_path("res://assets/textures_v10/mossy_rock_diffuse.jpg", "res://assets/textures_mobile/mossy_rock_diffuse.jpg"))
+	var rock_nrm = load(_tex_path("res://assets/textures_v10/mossy_rock_nor_gl.jpg", "res://assets/textures_mobile/mossy_rock_nor_gl.jpg"))
+
+	var layers := [
+		{"name": "FoothillRange", "foothill": 1.0, "r_in": 740.0, "r_out": 1280.0, "h_base": 24.0, "h_peak": 165.0, "rings": 20 if mobile_4gb_mode else 28, "segs": 148 if mobile_4gb_mode else 210},
+		{"name": "HighMassifs", "foothill": 0.0, "r_in": 1080.0, "r_out": 2120.0, "h_base": 68.0, "h_peak": 560.0, "rings": 28 if mobile_4gb_mode else 44, "segs": 192 if mobile_4gb_mode else 280},
+	]
+	for cfg in layers:
+		var mmat := ShaderMaterial.new()
+		mmat.shader = load("res://shaders/mountain_peaks_v15.gdshader")
+		mmat.set_shader_parameter("rock_albedo", rock_alb)
+		mmat.set_shader_parameter("rock_normal", rock_nrm)
+		mmat.set_shader_parameter("sun_dir", env_sun_dir)
+		mmat.set_shader_parameter("is_foothill", float(cfg["foothill"]))
+
+		var rings: int = cfg["rings"]; var segs: int = cfg["segs"]
+		var r_in: float = cfg["r_in"]; var r_out: float = cfg["r_out"]
+		var is_fh: bool = float(cfg["foothill"]) > 0.5
+		var verts := PackedVector3Array(); verts.resize(rings * segs)
+		for ri in range(rings):
+			var rf := float(ri) / float(rings - 1)
+			var rad := lerpf(r_in, r_out, rf)
+			var arch := pow(sin(rf * PI), 0.62)
+			for si in range(segs):
+				var ang := (float(si) / float(segs)) * TAU
+				var px := center.x + cos(ang) * rad
+				var pz := center.z + sin(ang) * rad
+				# Domain warp for asymmetric twisted alpine ridgelines & cirques (no smooth cones!)
+				var wx := (_fbm2(px * 0.0018, pz * 0.0018, 3) - 0.5) * 380.0
+				var wz := (_fbm2(px * 0.0018 + 7.4, pz * 0.0018 + 3.1, 3) - 0.5) * 380.0
+				var crag_macro := _ridged_h(px + wx, pz + wz, 0.0016 if not is_fh else 0.0024)
+				var crag_mid := _ridged_h(px * 1.15 - wz * 0.4, pz * 1.15 + wx * 0.4, 0.0044)
+				var crag_fine := _ridged_h(px, pz, 0.011)
+				# Sharp alpine spire shaping via power curve on main ridges + jagged sub-arêtes
+				var ridge_spine := pow(clampf(crag_macro * 1.05, 0.0, 1.0), 1.45) * 0.64 + crag_mid * 0.28 + crag_fine * 0.08
+				# Dramatic asymmetric amphitheater: slightly lower southern pass behind camera, towering North Cascades spires ahead!
+				var south_scale := lerpf(1.0, 0.72, smoothstep_val(0.18, 0.96, sin(ang)))
+				var h_val := (float(cfg["h_base"]) * (0.55 + crag_mid * 0.65) + float(cfg["h_peak"]) * ridge_spine) * south_scale
+				# Cut dramatic valley saddles between peak clusters
+				var saddle := 0.52 + 0.48 * clampf(_fbm2(cos(ang) * 2.8 + 1.3, sin(ang) * 2.8 - 0.7, 3) * 1.35, 0.0, 1.0)
+				verts[ri * segs + si] = Vector3(px, center.y + arch * h_val * saddle, pz)
+
+		var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for ri in range(rings - 1):
+			for si in range(segs):
+				var s2 := (si + 1) % segs
+				var a := ri * segs + si; var b := ri * segs + s2
+				var c_i := (ri + 1) * segs + si; var d_i := (ri + 1) * segs + s2
+				st.add_vertex(verts[a]); st.add_vertex(verts[c_i]); st.add_vertex(verts[d_i])
+				st.add_vertex(verts[a]); st.add_vertex(verts[d_i]); st.add_vertex(verts[b])
+		st.generate_normals()
+		var mi := MeshInstance3D.new(); mi.name = cfg["name"]
+		mi.mesh = st.commit(); mi.material_override = mmat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+
+
+func _build_road() -> void:
+	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var steps := 1024; var cols := 10
+	for i in range(steps):
+		var i1 := (i + 1) % steps
+		var c0 := loop_pts[i]; var c1 := loop_pts[i1]
+		var r0 := loop_right[i]; var r1 := loop_right[i1]
+		var u0 := loop_up[i]; var u1 := loop_up[i1]
+		var s0 := loop_s[i]; var s1 := (total_len if i1 == 0 else loop_s[i1])
+		var v0 := s0 / 6.5; var v1 := s1 / 6.5
+		for j in range(cols):
+			var fx0 := float(j) / cols; var fx1 := float(j + 1) / cols
+			var ox0 := (fx0 - 0.5) * ROAD_WIDTH; var ox1 := (fx1 - 0.5) * ROAD_WIDTH
+			var cr0 := 0.045 * (1.0 - pow((fx0 - 0.5) * 2.0, 2.0))
+			var cr1 := 0.045 * (1.0 - pow((fx1 - 0.5) * 2.0, 2.0))
+			var p00 := c0 + r0 * ox0 + u0 * cr0
+			var p10 := c0 + r0 * ox1 + u0 * cr1
+			var p01 := c1 + r1 * ox0 + u1 * cr0
+			var p11 := c1 + r1 * ox1 + u1 * cr1
+			st.set_normal(u0); st.set_uv(Vector2(fx0, v0)); st.add_vertex(p00)
+			st.set_normal(u1); st.set_uv(Vector2(fx0, v1)); st.add_vertex(p01)
+			st.set_normal(u1); st.set_uv(Vector2(fx1, v1)); st.add_vertex(p11)
+			st.set_normal(u0); st.set_uv(Vector2(fx0, v0)); st.add_vertex(p00)
+			st.set_normal(u1); st.set_uv(Vector2(fx1, v1)); st.add_vertex(p11)
+			st.set_normal(u0); st.set_uv(Vector2(fx1, v0)); st.add_vertex(p10)
+	st.generate_tangents()
+
+	road_mat = ShaderMaterial.new()
+	if mobile_4gb_mode:
+		road_mat.shader = load("res://shaders/wet_asphalt_v15_mobile.gdshader")
+		road_mat.set_shader_parameter("asphalt_albedo", load("res://assets/textures_mobile/asphalt_04_diffuse.jpg"))
+		road_mat.set_shader_parameter("asphalt_normal", load("res://assets/textures_mobile/asphalt_04_nor_gl.jpg"))
+		road_mat.set_shader_parameter("asphalt_rough", load("res://assets/textures_mobile/asphalt_04_rough.jpg"))
+		road_mat.set_shader_parameter("asphalt_ao", load("res://assets/textures_mobile/asphalt_04_ao.jpg"))
+		road_mat.set_shader_parameter("asphalt_disp", load("res://assets/textures_mobile/asphalt_04_displacement.jpg"))
+		road_mat.set_shader_parameter("leaves_albedo", load("res://assets/textures_mobile/brown_mud_leaves_01_diffuse.jpg"))
+		road_mat.set_shader_parameter("sky_panorama", load("res://assets/textures_mobile/sky_panorama_m.jpg"))
+	else:
+		road_mat.shader = load("res://shaders/wet_asphalt_v15.gdshader")
+		road_mat.set_shader_parameter("asphalt_albedo", load("res://assets/textures_v10/asphalt_04_diffuse.jpg"))
+		road_mat.set_shader_parameter("asphalt_normal", load("res://assets/textures_v10/asphalt_04_nor_gl.jpg"))
+		road_mat.set_shader_parameter("asphalt_rough", load("res://assets/textures_v10/asphalt_04_rough.jpg"))
+		road_mat.set_shader_parameter("asphalt_ao", load("res://assets/textures_v10/asphalt_04_ao.jpg"))
+		road_mat.set_shader_parameter("asphalt_disp", load("res://assets/textures_v10/asphalt_04_displacement.jpg"))
+		road_mat.set_shader_parameter("leaves_albedo", load("res://assets/textures_v11/brown_mud_leaves_01_diffuse.jpg"))
+		road_mat.set_shader_parameter("leaves_normal", load("res://assets/textures_v11/brown_mud_leaves_01_nor_gl.jpg"))
+		road_mat.set_shader_parameter("sky_panorama", load("res://assets/textures_v11/sky_panorama_v11.jpg"))
+	road_mat.set_shader_parameter("sun_dir", env_sun_dir)
+
+	var mi := MeshInstance3D.new(); mi.name = "RoadMesh"; mi.mesh = st.commit(); mi.material_override = road_mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+
+func _terrain_height_offset(s: float, lat: float) -> float:
+	var hw := ROAD_WIDTH * 0.5
+	var n1 := sin(s * 0.055 + lat * 0.11) * cos(s * 0.032 - lat * 0.08)
+	var n2 := sin(s * 0.15 - lat * 0.22) * 0.40
+	if lat < -hw:
+		var d := -lat - hw
+		if d < 0.48: return -0.06
+		elif d < 2.35:
+			return -0.06 - sin(((d - 0.48) / 1.87) * PI) * 0.40
+		var bank := d - 2.35
+		# Smooth rounded mossy knoll (NO sharp linear cliff edge ramp behind trees!)
+		var rise := 7.2 * (1.0 - exp(-bank * 0.11))
+		var taper := smoothstep_val(18.0, 34.0, bank) * 14.5
+		return -0.06 + rise - taper + (n1 * 0.90 + n2 * 0.42) * clampf(bank / 5.5, 0.0, 1.0)
+	elif lat > hw:
+		var d := lat - hw
+		if d < 1.85: return -0.01 - d * 0.04
+		var drop := d - 1.85
+		return -0.08 - 17.5 * (1.0 - exp(-drop * 0.062)) + (n1 * 0.85 + n2 * 0.40) * clampf(drop / 6.0, 0.0, 1.0)
+	return -0.14
+
+
+func _build_terrain() -> void:
+	# Width stays within +-38m (< 93m min self-clearance!) so neighboring loop arms NEVER overlap!
+	var lats := [-38.0, -30.0, -23.0, -17.5, -13.0, -9.8, -8.2, -7.45, -7.05, -6.70, -6.12, -5.50, -5.18, -4.85,
+				  4.85, 5.5, 6.6, 8.8, 12.2, 17.0, 23.0, 30.0, 38.0]
+	var step := 1 if not mobile_4gb_mode else 2
+	var ring_cnt := SAMPLE_N / step
+	var cols := lats.size()
+	var verts := PackedVector3Array(); verts.resize(ring_cnt * cols)
+	var colors := PackedColorArray(); colors.resize(ring_cnt * cols)
+	var uvs := PackedVector2Array(); uvs.resize(ring_cnt * cols)
+	for ri in range(ring_cnt):
+		var ki := (ri * step) % SAMPLE_N
+		var c := loop_pts[ki]; var r := loop_right[ki]; var s := loop_s[ki]
+		for j in range(cols):
+			var lat: float = lats[j]; var idx := ri * cols + j
+			verts[idx] = c + r * lat + Vector3.UP * _terrain_height_offset(s, lat)
+			uvs[idx] = Vector2(lat * 0.25, s * 0.25)
+			var ed := absf(lat) - ROAD_WIDTH * 0.5
+			var grav := clampf(1.0 - maxf(0.0, ed) / 1.55, 0.0, 1.0)
+			if absf(lat) < ROAD_WIDTH * 0.5: grav = 0.2
+			var wet_bed := clampf(1.0 - absf(lat + 6.12) / 0.96, 0.0, 1.0) if (lat < -5.18 and lat > -7.08) else 0.0
+			colors[idx] = Color(grav, clampf((ed - 2.0) / 5.0, 0.0, 1.0), wet_bed, 1.0)
+
+	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for ri in range(ring_cnt):
+		var r1 := (ri + 1) % ring_cnt
+		for j in range(cols - 1):
+			if lats[j] == -4.85 and lats[j + 1] == 4.85: continue
+			var a := ri * cols + j; var b := a + 1; var c_i := r1 * cols + j; var d_i := c_i + 1
+			st.set_color(colors[a]); st.set_uv(uvs[a]); st.add_vertex(verts[a])
+			st.set_color(colors[c_i]); st.set_uv(uvs[c_i]); st.add_vertex(verts[c_i])
+			st.set_color(colors[d_i]); st.set_uv(uvs[d_i]); st.add_vertex(verts[d_i])
+			st.set_color(colors[a]); st.set_uv(uvs[a]); st.add_vertex(verts[a])
+			st.set_color(colors[d_i]); st.set_uv(uvs[d_i]); st.add_vertex(verts[d_i])
+			st.set_color(colors[b]); st.set_uv(uvs[b]); st.add_vertex(verts[b])
+	st.generate_normals()
+
+	var tmat := ShaderMaterial.new()
+	tmat.shader = load("res://shaders/alpine_terrain_v14.gdshader")
+	tmat.set_shader_parameter("rock_albedo", load(_tex_path("res://assets/textures_v10/mossy_rock_diffuse.jpg", "res://assets/textures_mobile/mossy_rock_diffuse.jpg")))
+	tmat.set_shader_parameter("rock_normal", load(_tex_path("res://assets/textures_v10/mossy_rock_nor_gl.jpg", "res://assets/textures_mobile/mossy_rock_nor_gl.jpg")))
+	tmat.set_shader_parameter("rock_disp", load(_tex_path("res://assets/textures_v10/mossy_rock_displacement.jpg", "res://assets/textures_mobile/mossy_rock_displacement.jpg")))
+	tmat.set_shader_parameter("forest_albedo", load(_tex_path("res://assets/textures_v11/brown_mud_leaves_01_diffuse.jpg", "res://assets/textures_mobile/brown_mud_leaves_01_diffuse.jpg")))
+	tmat.set_shader_parameter("forest_normal", load(_tex_path("res://assets/textures_v11/brown_mud_leaves_01_nor_gl.jpg", "res://assets/textures_mobile/brown_mud_leaves_01_nor_gl.jpg")))
+	tmat.set_shader_parameter("gravel_albedo", load(_tex_path("res://assets/textures_v11/leaf_scattered_gravel_diffuse.jpg", "res://assets/textures_mobile/leaf_scattered_gravel_diffuse.jpg")))
+	tmat.set_shader_parameter("gravel_normal", load(_tex_path("res://assets/textures_v11/leaf_scattered_gravel_nor_gl.jpg", "res://assets/textures_mobile/leaf_scattered_gravel_nor_gl.jpg")))
+
+	var mi := MeshInstance3D.new(); mi.name = "TrackTerrain"; mi.mesh = st.commit(); mi.material_override = tmat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	add_child(mi)
+
+
+func _build_left_stone_curb() -> void:
+	var profile := [
+		Vector2(-4.88, -0.24), Vector2(-4.88, 0.14), Vector2(-4.93, 0.24),
+		Vector2(-5.33, 0.24), Vector2(-5.38, 0.16), Vector2(-5.38, -0.32),
+	]
+	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var step := 2; var ring_cnt := SAMPLE_N / step
+	for ri in range(ring_cnt):
+		var i0 := (ri * step) % SAMPLE_N; var i1 := (((ri + 1) % ring_cnt) * step) % SAMPLE_N
+		var c0 := loop_pts[i0]; var c1 := loop_pts[i1]
+		var r0 := loop_right[i0]; var r1 := loop_right[i1]
+		var s0 := loop_s[i0]; var s1 := (total_len if i1 == 0 else loop_s[i1])
+		for k in range(profile.size() - 1):
+			var pr0: Vector2 = profile[k]; var pr1: Vector2 = profile[k + 1]
+			var p00: Vector3 = c0 + r0 * pr0.x + Vector3.UP * pr0.y
+			var p10: Vector3 = c0 + r0 * pr1.x + Vector3.UP * pr1.y
+			var p01: Vector3 = c1 + r1 * pr0.x + Vector3.UP * pr0.y
+			var p11: Vector3 = c1 + r1 * pr1.x + Vector3.UP * pr1.y
+			st.set_uv(Vector2(s0 * 0.55, float(k) / 5.0)); st.add_vertex(p00)
+			st.set_uv(Vector2(s0 * 0.55, float(k + 1) / 5.0)); st.add_vertex(p10)
+			st.set_uv(Vector2(s1 * 0.55, float(k + 1) / 5.0)); st.add_vertex(p11)
+			st.set_uv(Vector2(s0 * 0.55, float(k) / 5.0)); st.add_vertex(p00)
+			st.set_uv(Vector2(s1 * 0.55, float(k + 1) / 5.0)); st.add_vertex(p11)
+			st.set_uv(Vector2(s1 * 0.55, float(k) / 5.0)); st.add_vertex(p01)
+	st.generate_normals()
+
+	var curb_mat := StandardMaterial3D.new()
+	curb_mat.albedo_color = Color(0.28, 0.29, 0.27)
+	curb_mat.albedo_texture = load(_tex_path("res://assets/textures_v10/mossy_rock_diffuse.jpg", "res://assets/textures_mobile/mossy_rock_diffuse.jpg"))
+	curb_mat.normal_enabled = true
+	curb_mat.normal_texture = load(_tex_path("res://assets/textures_v10/mossy_rock_nor_gl.jpg", "res://assets/textures_mobile/mossy_rock_nor_gl.jpg"))
+	curb_mat.normal_scale = 1.35; curb_mat.roughness = 0.72
+	curb_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var curb_mi := MeshInstance3D.new(); curb_mi.name = "LeftStoneCurb"
+	curb_mi.mesh = st.commit(); curb_mi.material_override = curb_mat
+	curb_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	add_child(curb_mi)
+
+	var post_box := BoxMesh.new(); post_box.size = Vector3(0.085, 0.68, 0.052)
+	var post_mat := StandardMaterial3D.new(); post_mat.albedo_color = Color(0.14, 0.15, 0.16); post_mat.roughness = 0.52; post_mat.metallic = 0.35
+	var ref_box := BoxMesh.new(); ref_box.size = Vector3(0.088, 0.11, 0.056)
+	var ref_mat := StandardMaterial3D.new(); ref_mat.albedo_color = Color(0.95, 0.58, 0.12)
+	ref_mat.emission_enabled = true; ref_mat.emission = Color(0.95, 0.52, 0.08); ref_mat.emission_energy_multiplier = 1.4
+	var pcount := int(total_len / 18.0)
+	var pmm := MultiMesh.new(); pmm.transform_format = MultiMesh.TRANSFORM_3D; pmm.mesh = post_box; pmm.instance_count = pcount
+	var rmm := MultiMesh.new(); rmm.transform_format = MultiMesh.TRANSFORM_3D; rmm.mesh = ref_box; rmm.instance_count = pcount
+	for i in range(pcount):
+		var s := i * 18.0 + 6.0
+		var b := Basis.looking_at(track_tangent(s), Vector3.UP)
+		var base := track_center(s) + track_right(s) * -5.13 + Vector3.UP * 0.24
+		pmm.set_instance_transform(i, Transform3D(b, base + Vector3.UP * 0.32))
+		rmm.set_instance_transform(i, Transform3D(b, base + Vector3.UP * 0.54))
+	var pmmi := MultiMeshInstance3D.new(); pmmi.multimesh = pmm; pmmi.material_override = post_mat; add_child(pmmi)
+	var rmmi := MultiMeshInstance3D.new(); rmmi.multimesh = rmm; rmmi.material_override = ref_mat; add_child(rmmi)
+
+
+func _build_roadside_stream() -> void:
+	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var step := 2; var ring_cnt := SAMPLE_N / step
+	var lat_l := -6.78; var lat_r := -5.54; var water_y := -0.24
+	for ri in range(ring_cnt):
+		var i0 := (ri * step) % SAMPLE_N; var i1 := (((ri + 1) % ring_cnt) * step) % SAMPLE_N
+		var c0 := loop_pts[i0]; var c1 := loop_pts[i1]
+		var r0 := loop_right[i0]; var r1 := loop_right[i1]
+		var u0 := loop_up[i0]; var u1 := loop_up[i1]
+		var v0 := loop_s[i0] * 0.25; var v1 := (total_len if i1 == 0 else loop_s[i1]) * 0.25
+		var p00 := c0 + r0 * lat_l + Vector3.UP * water_y
+		var p10 := c0 + r0 * lat_r + Vector3.UP * water_y
+		var p01 := c1 + r1 * lat_l + Vector3.UP * water_y
+		var p11 := c1 + r1 * lat_r + Vector3.UP * water_y
+		st.set_normal(u0); st.set_uv(Vector2(0.0, v0)); st.add_vertex(p00)
+		st.set_normal(u1); st.set_uv(Vector2(0.0, v1)); st.add_vertex(p01)
+		st.set_normal(u1); st.set_uv(Vector2(1.0, v1)); st.add_vertex(p11)
+		st.set_normal(u0); st.set_uv(Vector2(0.0, v0)); st.add_vertex(p00)
+		st.set_normal(u1); st.set_uv(Vector2(1.0, v1)); st.add_vertex(p11)
+		st.set_normal(u0); st.set_uv(Vector2(1.0, v0)); st.add_vertex(p10)
+
+	var smat := ShaderMaterial.new()
+	smat.shader = load("res://shaders/stream_water_v13.gdshader")
+	smat.set_shader_parameter("sky_panorama", load(_tex_path("res://assets/textures_v11/sky_panorama_v11.jpg", "res://assets/textures_mobile/sky_panorama_m.jpg")))
+	smat.set_shader_parameter("sun_dir", env_sun_dir)
+	var mi := MeshInstance3D.new(); mi.name = "RunoffStream"; mi.mesh = st.commit(); mi.material_override = smat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+
+func _build_guardrail() -> void:
+	var rail_lat := ROAD_WIDTH * 0.5 + 1.25  # 6.15
+	var profile := [
+		Vector2(0.00, 0.44), Vector2(-0.095, 0.49), Vector2(-0.095, 0.54),
+		Vector2(-0.020, 0.59), Vector2(-0.095, 0.64), Vector2(-0.095, 0.69),
+		Vector2(0.00, 0.74), Vector2(0.085, 0.74), Vector2(0.085, 0.44), Vector2(0.00, 0.44)
+	]
+	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var step := 2; var ring_cnt := SAMPLE_N / step
+	for ri in range(ring_cnt):
+		var i0 := (ri * step) % SAMPLE_N; var i1 := (((ri + 1) % ring_cnt) * step) % SAMPLE_N
+		var s0 := loop_s[i0]; var s1 := (total_len if i1 == 0 else loop_s[i1])
+		var c0 := loop_pts[i0] + loop_right[i0] * rail_lat + Vector3.UP * _terrain_height_offset(s0, rail_lat)
+		var c1 := loop_pts[i1] + loop_right[i1] * rail_lat + Vector3.UP * _terrain_height_offset(s1, rail_lat)
+		var r0 := loop_right[i0]; var r1 := loop_right[i1]
+		for k in range(profile.size() - 1):
+			var pr0: Vector2 = profile[k]; var pr1: Vector2 = profile[k + 1]
+			var p00: Vector3 = c0 + r0 * pr0.x + Vector3.UP * pr0.y
+			var p10: Vector3 = c0 + r0 * pr1.x + Vector3.UP * pr1.y
+			var p01: Vector3 = c1 + r1 * pr0.x + Vector3.UP * pr0.y
+			var p11: Vector3 = c1 + r1 * pr1.x + Vector3.UP * pr1.y
+			st.set_uv(Vector2(s0 * 0.4, float(k) / profile.size())); st.add_vertex(p00)
+			st.set_uv(Vector2(s0 * 0.4, float(k + 1) / profile.size())); st.add_vertex(p10)
+			st.set_uv(Vector2(s1 * 0.4, float(k + 1) / profile.size())); st.add_vertex(p11)
+			st.set_uv(Vector2(s0 * 0.4, float(k) / profile.size())); st.add_vertex(p00)
+			st.set_uv(Vector2(s1 * 0.4, float(k + 1) / profile.size())); st.add_vertex(p11)
+			st.set_uv(Vector2(s1 * 0.4, float(k) / profile.size())); st.add_vertex(p01)
+	st.generate_normals()
+
+	var rail_mat := StandardMaterial3D.new()
+	rail_mat.albedo_color = Color(0.56, 0.59, 0.62)
+	rail_mat.metallic = 0.80; rail_mat.roughness = 0.30
+	rail_mat.clearcoat_enabled = true; rail_mat.clearcoat = 0.45; rail_mat.clearcoat_roughness = 0.20
+	rail_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var rail_mi := MeshInstance3D.new(); rail_mi.name = "RightGuardrail"; rail_mi.mesh = st.commit(); rail_mi.material_override = rail_mat
+	rail_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	add_child(rail_mi)
+
+	var post_box := BoxMesh.new(); post_box.size = Vector3(0.16, 1.06, 0.16)
+	var post_mat := StandardMaterial3D.new()
+	post_mat.albedo_color = Color(0.28, 0.23, 0.19)
+	post_mat.albedo_texture = load(_tex_path("res://assets/textures_v11/knotted_pine_bark_diffuse.jpg", "res://assets/textures_mobile/knotted_pine_bark_diffuse.jpg"))
+	post_mat.normal_enabled = true
+	post_mat.normal_texture = load(_tex_path("res://assets/textures_v11/knotted_pine_bark_nor_gl.jpg", "res://assets/textures_mobile/knotted_pine_bark_nor_gl.jpg"))
+	post_mat.roughness = 0.88
+	var pspacing := 4.5 if mobile_4gb_mode else 3.2
+	var count := int(total_len / pspacing)
+	var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.mesh = post_box; mm.instance_count = count
+	var rbox := BoxMesh.new(); rbox.size = Vector3(0.032, 0.09, 0.022)
+	var rmat := StandardMaterial3D.new(); rmat.albedo_color = Color(1.0, 0.62, 0.10)
+	rmat.emission_enabled = true; rmat.emission = Color(1.0, 0.55, 0.08); rmat.emission_energy_multiplier = 2.0
+	var rmm := MultiMesh.new(); rmm.transform_format = MultiMesh.TRANSFORM_3D; rmm.mesh = rbox; rmm.instance_count = int(count / 3)
+	for i in range(count):
+		var s := i * pspacing; var f := track_tangent(s); var r := track_right(s)
+		var base := track_center(s) + r * (rail_lat + 0.16) + Vector3.UP * _terrain_height_offset(s, rail_lat + 0.16)
+		mm.set_instance_transform(i, Transform3D(Basis.looking_at(f, Vector3.UP), base + Vector3.UP * 0.34))
+		if i % 3 == 0 and (i / 3) < rmm.instance_count:
+			var rp := track_center(s) + r * (rail_lat - 0.055) + Vector3.UP * (_terrain_height_offset(s, rail_lat) + 0.59)
+			rmm.set_instance_transform(i / 3, Transform3D(Basis.looking_at(f, Vector3.UP), rp))
+	var mmi := MultiMeshInstance3D.new(); mmi.multimesh = mm; mmi.material_override = post_mat; add_child(mmi)
+	var rmmi := MultiMeshInstance3D.new(); rmmi.multimesh = rmm; rmmi.material_override = rmat; add_child(rmmi)
+
+
+func _add_beam(parent: Node3D, p0: Vector3, p1: Vector3, thick: float, mat: Material) -> void:
+	var diff := p1 - p0; var ln := diff.length()
+	if ln < 0.01: return
+	var bm := BoxMesh.new(); bm.size = Vector3(thick, thick, ln)
+	var mi := MeshInstance3D.new(); mi.mesh = bm; mi.material_override = mat
+	mi.position = (p0 + p1) * 0.5
+	mi.look_at_from_position(mi.position, p1, Vector3.UP if absf(diff.normalized().y) < 0.96 else Vector3.RIGHT)
+	parent.add_child(mi)
+
+
+func _build_start_finish_gantry() -> void:
+	# Architectural dark-anodized steel lattice truss Start/Finish bridge with crisp motorsport signage!
+	var g := Node3D.new(); g.name = "StartFinishGantry"
+	var c := track_center(1.2); var f := track_tangent(1.2)
+	g.global_transform = Transform3D(Basis.looking_at(f, Vector3.UP), c)
+	add_child(g)
+
+	var steel := StandardMaterial3D.new(); steel.albedo_color = Color(0.11, 0.13, 0.15); steel.metallic = 0.88; steel.roughness = 0.30
+	var concrete := StandardMaterial3D.new()
+	concrete.albedo_color = Color(0.32, 0.33, 0.32); concrete.roughness = 0.88
+	concrete.albedo_texture = load(_tex_path("res://assets/textures_v10/mossy_rock_diffuse.jpg", "res://assets/textures_mobile/mossy_rock_diffuse.jpg"))
+
+	var sign_mat := StandardMaterial3D.new()
+	sign_mat.albedo_texture = load("res://assets/textures_v15/gantry_sign_apex.png")
+	sign_mat.metallic = 0.35; sign_mat.roughness = 0.32; sign_mat.clearcoat_enabled = true; sign_mat.clearcoat = 0.45
+
+	var amber_pod := StandardMaterial3D.new()
+	amber_pod.albedo_color = Color(1.0, 0.78, 0.40); amber_pod.emission_enabled = true
+	amber_pod.emission = Color(1.0, 0.76, 0.36); amber_pod.emission_energy_multiplier = 2.8
+
+	var start_red := StandardMaterial3D.new()
+	start_red.albedo_color = Color(0.95, 0.12, 0.08); start_red.emission_enabled = true
+	start_red.emission = Color(1.0, 0.14, 0.06); start_red.emission_energy_multiplier = 2.6
+
+	# Place truss towers cleanly OUTSIDE left curb (-5.38) and right guardrail (+6.15)
+	var lx := -7.15; var rx := 7.05
+	for sx in [lx, rx]:
+		var ground_y := _terrain_height_offset(1.2, sx)
+		# Poured concrete plinth footing seated deep into ground
+		var foot := MeshInstance3D.new(); var fbm := BoxMesh.new(); fbm.size = Vector3(1.15, 1.8, 1.55)
+		foot.mesh = fbm; foot.position = Vector3(sx, ground_y + 0.15, 0.0); foot.material_override = concrete; g.add_child(foot)
+		# Twin steel truss tower columns + diagonal cross-bracing
+		var top_y := 6.85
+		for dz in [-0.42, 0.42]:
+			_add_beam(g, Vector3(sx, ground_y + 0.85, dz), Vector3(sx, top_y, dz), 0.16, steel)
+		for bay in range(5):
+			var y0 := lerpf(ground_y + 1.0, top_y, float(bay) / 5.0)
+			var y1 := lerpf(ground_y + 1.0, top_y, float(bay + 1) / 5.0)
+			_add_beam(g, Vector3(sx, y0, -0.42), Vector3(sx, y0, 0.42), 0.10, steel)
+			_add_beam(g, Vector3(sx, y0, -0.42), Vector3(sx, y1, 0.42), 0.08, steel)
+		_add_beam(g, Vector3(sx, top_y, -0.42), Vector3(sx, top_y, 0.42), 0.12, steel)
+
+	# Horizontal overhead space-frame lattice truss spanning the road
+	for dy in [5.55, 6.75]:
+		for dz in [-0.42, 0.42]:
+			_add_beam(g, Vector3(lx, dy, dz), Vector3(rx, dy, dz), 0.14, steel)
+	var bays := 10
+	for bi in range(bays):
+		var x0 := lerpf(lx, rx, float(bi) / bays)
+		var x1 := lerpf(lx, rx, float(bi + 1) / bays)
+		for dz in [-0.42, 0.42]:
+			_add_beam(g, Vector3(x0, 5.55, dz), Vector3(x0, 6.75, dz), 0.08, steel)
+			_add_beam(g, Vector3(x0, 5.55, dz), Vector3(x1, 6.75, dz), 0.07, steel)
+		_add_beam(g, Vector3(x0, 5.55, -0.42), Vector3(x0, 5.55, 0.42), 0.08, steel)
+		_add_beam(g, Vector3(x0, 6.75, -0.42), Vector3(x0, 6.75, 0.42), 0.08, steel)
+
+	# Double-sided brushed aluminum motorsport signboard ("APEX PASS • SERPENT'S CLOVER") using full-UV QuadMesh!
+	var back_plate := MeshInstance3D.new(); var bp_m := BoxMesh.new(); bp_m.size = Vector3(11.4, 1.56, 0.14)
+	back_plate.mesh = bp_m; back_plate.position = Vector3(-0.05, 6.18, 0.48); back_plate.material_override = steel; g.add_child(back_plate)
+	var sign_q := QuadMesh.new(); sign_q.size = Vector2(11.2, 1.50)
+	var face_f := MeshInstance3D.new(); face_f.mesh = sign_q
+	face_f.position = Vector3(-0.05, 6.18, 0.56); face_f.material_override = sign_mat; g.add_child(face_f)
+	var face_b := MeshInstance3D.new(); face_b.mesh = sign_q
+	face_b.position = Vector3(-0.05, 6.18, -0.56); face_b.rotation.y = PI; face_b.material_override = sign_mat; g.add_child(face_b)
+	var back_plate_b := MeshInstance3D.new(); back_plate_b.mesh = bp_m
+	back_plate_b.position = Vector3(-0.05, 6.18, -0.48); back_plate_b.material_override = steel; g.add_child(back_plate_b)
+
+	# 5 subtle recessed warm amber racing downlight pods + F1-style start light housing
+	var pod_mesh := BoxMesh.new(); pod_mesh.size = Vector3(0.46, 0.07, 0.22)
+	for px in [-4.0, -2.0, 0.0, 2.0, 4.0]:
+		var pod := MeshInstance3D.new(); pod.mesh = pod_mesh
+		pod.position = Vector3(px, 5.44, 0.0); pod.material_override = amber_pod; g.add_child(pod)
+	# Compact overhead race start light bar mounted cleanly underneath signboard
+	var bar_box := MeshInstance3D.new(); var bbm := BoxMesh.new(); bbm.size = Vector3(2.8, 0.34, 0.18)
+	bar_box.mesh = bbm; bar_box.position = Vector3(0.0, 5.04, 0.48); bar_box.material_override = steel; g.add_child(bar_box)
+	var dot_m := CylinderMesh.new(); dot_m.top_radius = 0.085; dot_m.bottom_radius = 0.085; dot_m.height = 0.08
+	for dx in [-1.0, -0.5, 0.0, 0.5, 1.0]:
+		var lt := MeshInstance3D.new(); lt.mesh = dot_m; lt.rotation.x = PI * 0.5
+		lt.position = Vector3(dx, 5.04, 0.58); lt.material_override = start_red; g.add_child(lt)
+
+
+func _build_corner_chevrons() -> void:
+	# Authentic bolted matte-black & reflective amber chevron boards using full-UV QuadMesh on anchored dark steel posts!
+	var face_q := QuadMesh.new(); face_q.size = Vector2(1.06, 0.66)
+	var post_m := BoxMesh.new(); post_m.size = Vector3(0.08, 1.45, 0.08)
+	var cmat := StandardMaterial3D.new()
+	cmat.albedo_texture = load("res://assets/textures_v15/chevron_board.png")
+	cmat.metallic = 0.25; cmat.roughness = 0.38; cmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var pmat := StandardMaterial3D.new(); pmat.albedo_color = Color(0.14, 0.15, 0.16); pmat.metallic = 0.80; pmat.roughness = 0.42
+	var b_xfs: Array[Transform3D] = []; var p_xfs: Array[Transform3D] = []
+	for k in range(0, SAMPLE_N, 7):
+		var c_val := loop_curv[k]
+		if absf(c_val) > 0.0115:
+			# f_prev.cross(f_next).y < 0 means right-hand turn -> outside bank is LEFT (-7.25)
+			var outside_lat := -7.25 if c_val < 0.0 else 6.85
+			var g_y := _terrain_height_offset(loop_s[k], outside_lat)
+			var base := loop_pts[k] + loop_right[k] * outside_lat + Vector3.UP * g_y
+			var b := Basis.looking_at(loop_tan[k], Vector3.UP)
+			var bx := b.scaled(Vector3(-1.0 if c_val < 0.0 else 1.0, 1.0, 1.0))
+			b_xfs.append(Transform3D(bx, base + Vector3.UP * 1.18 - loop_tan[k] * 0.06))
+			p_xfs.append(Transform3D(b, base + Vector3.UP * 0.56))
+	if b_xfs.is_empty(): return
+	var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.mesh = face_q; mm.instance_count = b_xfs.size()
+	var pm := MultiMesh.new(); pm.transform_format = MultiMesh.TRANSFORM_3D; pm.mesh = post_m; pm.instance_count = p_xfs.size()
+	for i in range(b_xfs.size()):
+		mm.set_instance_transform(i, b_xfs[i])
+		pm.set_instance_transform(i, p_xfs[i])
+	var mmi := MultiMeshInstance3D.new(); mmi.name = "CornerChevrons"; mmi.multimesh = mm; mmi.material_override = cmat; add_child(mmi)
+	var pmmi := MultiMeshInstance3D.new(); pmmi.name = "ChevronPosts"; pmmi.multimesh = pm; pmmi.material_override = pmat; add_child(pmmi)
+
+
+func _extract_glb_meshes(path: String) -> Array[Dictionary]:
+	var inst := (load(path) as PackedScene).instantiate()
+	var results: Array[Dictionary] = []
+	_collect_meshes(inst, results)
+	inst.queue_free()
+	return results
+
+
+func _collect_meshes(node: Node, out_list: Array[Dictionary]) -> void:
+	if node is MeshInstance3D and node.mesh != null:
+		out_list.append({"name": node.name, "mesh": node.mesh, "transform": node.transform})
+	for ch in node.get_children():
+		_collect_meshes(ch, out_list)
+
+
+func _spawn_mm(parts: Array[Dictionary], transforms: Array[Transform3D],
+		mat_override: Material, cast_sh: bool, label: String, per_name_mats: Dictionary = {}) -> void:
+	if transforms.is_empty(): return
+	for p in parts:
+		var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = p["mesh"]; mm.instance_count = transforms.size()
+		for i in range(transforms.size()):
+			mm.set_instance_transform(i, transforms[i] * (p["transform"] as Transform3D))
+		var mmi := MultiMeshInstance3D.new(); mmi.name = "%s_%s" % [label, p["name"]]
+		mmi.multimesh = mm
+		if per_name_mats.has(p["name"]): mmi.material_override = per_name_mats[p["name"]]
+		elif mat_override != null: mmi.material_override = mat_override
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_sh else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mmi)
+
+
+func _make_foliage_v11(tex_path: String, wind: float, tint: Color, ground_plant: float = 0.0) -> ShaderMaterial:
+	var sm := ShaderMaterial.new()
+	sm.shader = load("res://shaders/foliage_v11.gdshader")
+	sm.set_shader_parameter("albedo_tex", load(tex_path))
+	sm.set_shader_parameter("sun_dir", env_sun_dir)
+	sm.set_shader_parameter("wind_strength", wind)
+	sm.set_shader_parameter("tint_mod", tint)
+	sm.set_shader_parameter("is_ground_plant", ground_plant)
+	return sm
+
+
+func _build_photogrammetry_nature() -> void:
+	var bark_mat := StandardMaterial3D.new()
+	bark_mat.albedo_texture = load(_tex_path("res://assets/textures_v11/knotted_pine_bark_diffuse.jpg", "res://assets/textures_mobile/knotted_pine_bark_diffuse.jpg"))
+	bark_mat.normal_enabled = true
+	bark_mat.normal_texture = load(_tex_path("res://assets/textures_v11/knotted_pine_bark_nor_gl.jpg", "res://assets/textures_mobile/knotted_pine_bark_nor_gl.jpg"))
+	bark_mat.normal_scale = 1.65; bark_mat.albedo_color = Color(0.55, 0.48, 0.42); bark_mat.roughness = 0.86
+
+	var bough_a := _make_foliage_v11("res://assets/textures_v2/ph_fir_bough_clean.png", 0.045, Color(0.56, 0.68, 0.46), 0.0)
+	var bough_b := _make_foliage_v11("res://assets/textures_v2/ph_fir_bough_clean.png", 0.055, Color(0.45, 0.58, 0.39), 0.0)
+	var bough_c := _make_foliage_v11("res://assets/textures_v2/ph_fir_bough_clean.png", 0.040, Color(0.50, 0.62, 0.42), 0.0)
+	var fern_mat := _make_foliage_v11("res://assets/models_v2/ph_fern_fern_02_diff_1k.png", 0.05, Color(0.54, 0.68, 0.44), 1.0)
+	var shrub_mat := _make_foliage_v11("res://assets/models_v2/ph_shrub_shrub_02_diff_1k.png", 0.035, Color(0.48, 0.62, 0.40), 1.0)
+	var grass_mat := _make_foliage_v11("res://assets/models_v2/ph_grass_grass_medium_01_diff_1k.png", 0.08, Color(0.58, 0.66, 0.42), 1.0)
+
+	var fir_a := _extract_glb_meshes("res://assets/models_v11/cinema_fir_v11_a.glb")
+	var fir_b := _extract_glb_meshes("res://assets/models_v11/cinema_fir_v11_b.glb")
+	var fir_c := _extract_glb_meshes("res://assets/models_v11/cinema_fir_v11_c.glb")
+	var b1m := _extract_glb_meshes("res://assets/models_v2/ph_boulder_01.glb")
+	var b2m := _extract_glb_meshes("res://assets/models_v2/ph_boulder_02.glb")
+	var b3m := _extract_glb_meshes("res://assets/models_v2/ph_boulder_03.glb")
+	var ferns := _extract_glb_meshes("res://assets/models_v2/ph_fern.glb")
+	var shrubs := _extract_glb_meshes("res://assets/models_v2/ph_shrub.glb")
+	var grasses := _extract_glb_meshes("res://assets/models_v2/ph_grass.glb")
+
+	var tr_a: Array[Transform3D] = []; var tr_b: Array[Transform3D] = []; var tr_c: Array[Transform3D] = []
+	var b1: Array[Transform3D] = []; var b2: Array[Transform3D] = []; var b3: Array[Transform3D] = []
+	var frn: Array[Transform3D] = []; var shr: Array[Transform3D] = []; var grs: Array[Transform3D] = []
+
+	var n_trees := 1300 if mobile_4gb_mode else 2050
+	var n_valley_trees := 550 if mobile_4gb_mode else 1050
+	var n_boulders := 580 if mobile_4gb_mode else 940
+	var n_ferns := 1350 if mobile_4gb_mode else 2400
+	var n_shrubs := 620 if mobile_4gb_mode else 1050
+	var n_grass := 1500 if mobile_4gb_mode else 2600
+
+	for i in range(n_trees):
+		var s := rng.randf_range(0.0, total_len)
+		var is_left := rng.randf() < 0.60
+		var lat := rng.randf_range(-34.0, -11.5) if is_left else rng.randf_range(15.2, 35.5)
+		var p := track_center(s) + track_right(s) * lat
+		p.y += _terrain_height_offset(s, lat) - 0.85
+		if _is_near_any_road(p, 11.4) or _is_near_cam(p, 5.5): continue
+		var sc := rng.randf_range(0.80, 1.42)
+		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc * 0.92, sc * rng.randf_range(1.00, 1.24), sc * 0.92)), p)
+		var pk := rng.randi() % 3
+		if pk == 0: tr_a.append(xf)
+		elif pk == 1: tr_b.append(xf)
+		else: tr_c.append(xf)
+
+	# Distant alpine valley conifers properly scaled so towering North Cascades spires read dramatically above the forest!
+	for i in range(n_valley_trees):
+		var ang := rng.randf_range(0.0, TAU)
+		var rad := rng.randf_range(130.0, 740.0)
+		var vx := 340.0 + cos(ang) * rad
+		var vz := -40.0 + sin(ang) * rad
+		var vp := Vector3(vx, 0.0, vz)
+		if _is_near_any_road(vp, 44.0): continue
+		vp.y = _valley_height(vx, vz) - 1.2
+		var vsc := rng.randf_range(0.88, 1.48)
+		var vxf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(vsc * 0.95, vsc * rng.randf_range(1.02, 1.24), vsc * 0.95)), vp)
+		var vpk := rng.randi() % 3
+		if vpk == 0: tr_a.append(vxf)
+		elif vpk == 1: tr_b.append(vxf)
+		else: tr_c.append(vxf)
+
+	for i in range(n_boulders):
+		var s := rng.randf_range(0.0, total_len)
+		var lat := 0.0; var sc := 0.0; var sink := 0.0
+		if i < int(n_boulders * 0.25):
+			lat = rng.randf_range(-7.10, -5.50); sc = rng.randf_range(0.18, 0.36); sink = sc * 0.58
+		else:
+			lat = rng.randf_range(-19.0, -10.4) if rng.randf() < 0.88 else rng.randf_range(7.8, 13.0)
+			sc = rng.randf_range(1.05, 2.25); sink = sc * 1.15
+		var p := track_center(s) + track_right(s) * lat
+		p.y += _terrain_height_offset(s, lat) - sink
+		if _is_near_any_road(p, 5.3) or _is_near_cam(p, 2.4): continue
+		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc * rng.randf_range(1.0, 1.35), sc * rng.randf_range(0.62, 0.92), sc * rng.randf_range(1.0, 1.35))), p)
+		var pick := rng.randi() % 3
+		if pick == 0: b1.append(xf)
+		elif pick == 1: b2.append(xf)
+		else: b3.append(xf)
+
+	for i in range(n_ferns):
+		var s := rng.randf_range(0.0, total_len)
+		var is_left := rng.randf() < 0.65
+		var lat := rng.randf_range(-18.5, -7.2) if is_left else rng.randf_range(6.9, 12.2)
+		var p := track_center(s) + track_right(s) * lat
+		p.y += _terrain_height_offset(s, lat) - 0.24
+		if _is_near_any_road(p, 6.7) or _is_near_cam(p, 2.4): continue
+		var sc := rng.randf_range(0.92, 2.15)
+		frn.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.85, 1.22), sc)), p))
+
+	for i in range(n_shrubs):
+		var s := rng.randf_range(0.0, total_len)
+		var is_left := rng.randf() < 0.70
+		var lat := rng.randf_range(-20.0, -7.6) if is_left else rng.randf_range(7.1, 15.5)
+		var p := track_center(s) + track_right(s) * lat
+		p.y += _terrain_height_offset(s, lat) - 0.28
+		if _is_near_any_road(p, 6.8) or _is_near_cam(p, 2.6): continue
+		var sc := rng.randf_range(0.85, 1.95)
+		shr.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * sc), p))
+
+	for i in range(n_grass):
+		var s := rng.randf_range(0.0, total_len)
+		var is_left := rng.randf() < 0.54
+		var lat := rng.randf_range(-13.5, -7.1) if is_left else rng.randf_range(6.9, 11.2)
+		var p := track_center(s) + track_right(s) * lat
+		p.y += _terrain_height_offset(s, lat) - 0.20
+		if _is_near_any_road(p, 6.7) or _is_near_cam(p, 2.5): continue
+		var sc := rng.randf_range(0.95, 2.25)
+		grs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * sc), p))
+
+	var rock_mat := StandardMaterial3D.new()
+	rock_mat.albedo_color = Color(0.32, 0.35, 0.33)
+	rock_mat.albedo_texture = load(_tex_path("res://assets/textures_v10/mossy_rock_diffuse.jpg", "res://assets/textures_mobile/mossy_rock_diffuse.jpg"))
+	rock_mat.normal_enabled = true
+	rock_mat.normal_texture = load(_tex_path("res://assets/textures_v10/mossy_rock_nor_gl.jpg", "res://assets/textures_mobile/mossy_rock_nor_gl.jpg"))
+	rock_mat.normal_scale = 1.45; rock_mat.roughness = 0.66; rock_mat.uv1_scale = Vector3(2.0, 2.0, 2.0)
+
+	_spawn_mm(fir_a, tr_a, null, true, "FirA", {"Trunk": bark_mat, "Foliage": bough_a})
+	_spawn_mm(fir_b, tr_b, null, true, "FirB", {"Trunk": bark_mat, "Foliage": bough_b})
+	_spawn_mm(fir_c, tr_c, null, true, "FirC", {"Trunk": bark_mat, "Foliage": bough_c})
+	_spawn_mm(b1m, b1, rock_mat, true, "Boulder1")
+	_spawn_mm(b2m, b2, rock_mat, true, "Boulder2")
+	_spawn_mm(b3m, b3, rock_mat, true, "Boulder3")
+	_spawn_mm(ferns, frn, fern_mat, false, "Ferns")
+	_spawn_mm(shrubs, shr, shrub_mat, false, "Shrubs")
+	_spawn_mm(grasses, grs, grass_mat, false, "Grass")
+
+
+func _build_rain_streaks() -> void:
+	var q := QuadMesh.new(); q.size = Vector2(1.0, 1.0)
+	var rmat := ShaderMaterial.new(); rmat.shader = load("res://shaders/rain_streak_v12.gdshader")
+	rmat.set_shader_parameter("streak_tex", load("res://assets/textures_v12/rain_streak.png"))
+	rmat.set_shader_parameter("opacity", 0.11)
+	var count := 90
+	var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.mesh = q; mm.instance_count = count
+	for i in range(count):
+		var s := rng.randf_range(0.0, 65.0)
+		var p := track_center(s) + track_right(s) * rng.randf_range(-8.5, 8.5) + Vector3.UP * rng.randf_range(0.6, 8.5)
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, p))
+	var mmi := MultiMeshInstance3D.new(); mmi.name = "RainStreaks"
+	mmi.multimesh = mm; mmi.material_override = rmat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mmi)
+
+
+func _upgrade_ferrari_materials(node: Node, mats: Dictionary) -> void:
+	if node is MeshInstance3D and node.mesh != null:
+		var m: Mesh = node.mesh; var nm: String = node.name.to_lower()
+		for s in range(m.get_surface_count()):
+			var sm: Material = m.surface_get_material(s)
+			var mname: String = sm.resource_name if sm else ""
+			if "Body_Color" in mname: node.set_surface_override_material(s, mats["paint"])
+			elif "Carbon" in mname: node.set_surface_override_material(s, mats["carbon"])
+			elif "Honeycomb_Grill" in mname: node.set_surface_override_material(s, mats["grill"])
+			elif "Taillight_LED_Ruby" in mname: node.set_surface_override_material(s, mats["led_ruby"])
+			elif "Taillight_Clear_Smoke" in mname: node.set_surface_override_material(s, mats["tail_glass"])
+			elif "Rear_Reflector_Ruby" in mname: node.set_surface_override_material(s, mats["refl_ruby"])
+			elif "Dark_Chrome_Bowl" in mname: node.set_surface_override_material(s, mats["dark_chrome"])
+			elif "Taillight_Bezel_Black" in mname: node.set_surface_override_material(s, mats["bezel_black"])
+			elif "License_Plate_Apex" in mname: node.set_surface_override_material(s, mats["plate"])
+			elif "Plate_Frame_Black" in mname: node.set_surface_override_material(s, mats["trim_black"])
+			elif "Plate_LED_White" in mname: node.set_surface_override_material(s, mats["plate_led"])
+			elif "Glass" in mname and "Taillight" not in mname and "Projector" not in mname: node.set_surface_override_material(s, mats["glass"])
+			elif "Taillight_Glass" in mname: node.set_surface_override_material(s, mats["led_ruby"])
+			elif "Projector_Glass" in mname: node.set_surface_override_material(s, mats["head"])
+			elif "Tires" in mname: node.set_surface_override_material(s, mats["tire"])
+			elif "metal_gray" in mname:
+				if "rim" in nm or "wheel" in nm: node.set_surface_override_material(s, mats["bronze"])
+				elif "brake" in nm: node.set_surface_override_material(s, mats["rotor"])
+				else: node.set_surface_override_material(s, mats["dark_metal"])
+			elif "metal_chrome" in mname: node.set_surface_override_material(s, mats["chrome"])
+			elif "Ferrari_Yellow" in mname: node.set_surface_override_material(s, mats["yellow"])
+			elif "Leather_red" in mname: node.set_surface_override_material(s, mats["leather_tan"])
+			elif "Leather" in mname or "Interior" in mname or "Carpet" in mname: node.set_surface_override_material(s, mats["interior_dark"])
+			elif "plastic_gray" in mname: node.set_surface_override_material(s, mats["trim_black"])
+	for ch in node.get_children():
+		_upgrade_ferrari_materials(ch, mats)
+
+
+func _build_ferrari() -> void:
+	car_root = Node3D.new(); car_root.name = "Ferrari458"; add_child(car_root)
+	var paint_mat := ShaderMaterial.new(); paint_mat.shader = load("res://shaders/car_paint_v12.gdshader")
+	paint_mat.set_shader_parameter("rain_normal", load(_tex_path("res://assets/textures_v12/rain_droplets_normal.png", "res://assets/textures_mobile/rain_droplets_normal.png")))
+	paint_mat.set_shader_parameter("rain_mask", load(_tex_path("res://assets/textures_v12/rain_droplets_mask.png", "res://assets/textures_mobile/rain_droplets_mask.png")))
+
+	var carbon_mat := StandardMaterial3D.new()
+	carbon_mat.albedo_texture = load("res://assets/textures/carbon_albedo.png")
+	carbon_mat.normal_enabled = true; carbon_mat.normal_texture = load("res://assets/textures/carbon_normal.png")
+	carbon_mat.uv1_scale = Vector3(8, 8, 8); carbon_mat.metallic = 0.28; carbon_mat.roughness = 0.16
+	carbon_mat.clearcoat_enabled = true; carbon_mat.clearcoat = 1.0; carbon_mat.clearcoat_roughness = 0.04
+
+	var grill_mat := StandardMaterial3D.new()
+	grill_mat.albedo_texture = load(_tex_path("res://assets/textures_v11/grill_hex_albedo.png", "res://assets/textures_mobile/grill_hex_albedo.png"))
+	grill_mat.normal_enabled = true
+	grill_mat.normal_texture = load(_tex_path("res://assets/textures_v11/grill_hex_normal.png", "res://assets/textures_mobile/grill_hex_normal.png"))
+	grill_mat.normal_scale = 2.1
+	grill_mat.roughness_texture = load(_tex_path("res://assets/textures_v11/grill_hex_rough.png", "res://assets/textures_mobile/grill_hex_rough.png"))
+	grill_mat.metallic = 0.74; grill_mat.roughness = 0.85
+
+	var glass_mat := StandardMaterial3D.new()
+	glass_mat.albedo_color = Color(0.03, 0.05, 0.06, 0.50); glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass_mat.normal_enabled = true
+	glass_mat.normal_texture = load(_tex_path("res://assets/textures_v12/rain_droplets_normal.png", "res://assets/textures_mobile/rain_droplets_normal.png"))
+	glass_mat.normal_scale = 0.26; glass_mat.uv1_scale = Vector3(3.5, 3.5, 3.5)
+	glass_mat.metallic = 0.46; glass_mat.roughness = 0.02; glass_mat.clearcoat_enabled = true; glass_mat.clearcoat = 1.0
+
+	var tail_glass := StandardMaterial3D.new()
+	tail_glass.albedo_color = Color(0.10, 0.008, 0.012, 0.28); tail_glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	tail_glass.metallic = 0.20; tail_glass.roughness = 0.015; tail_glass.clearcoat_enabled = true; tail_glass.clearcoat = 1.0
+
+	var led_ruby := ShaderMaterial.new(); led_ruby.shader = load("res://shaders/taillight_ruby.gdshader")
+	var refl_ruby := StandardMaterial3D.new()
+	refl_ruby.albedo_color = Color(0.24, 0.004, 0.008); refl_ruby.metallic = 0.25; refl_ruby.roughness = 0.14
+	refl_ruby.clearcoat_enabled = true; refl_ruby.clearcoat = 1.0
+	var dark_chrome := StandardMaterial3D.new()
+	dark_chrome.albedo_color = Color(0.075, 0.080, 0.088); dark_chrome.metallic = 0.96; dark_chrome.roughness = 0.14
+	var bezel_black := StandardMaterial3D.new()
+	bezel_black.albedo_color = Color(0.022, 0.024, 0.028); bezel_black.metallic = 0.55; bezel_black.roughness = 0.22
+	bezel_black.clearcoat_enabled = true; bezel_black.clearcoat = 0.85
+
+	var plate_mat := StandardMaterial3D.new()
+	plate_mat.albedo_texture = load(_tex_path("res://assets/textures_v11/license_plate_apex.png", "res://assets/textures_mobile/license_plate_apex.png"))
+	plate_mat.metallic = 0.32; plate_mat.roughness = 0.34; plate_mat.clearcoat_enabled = true; plate_mat.clearcoat = 0.35
+
+	var plate_led := StandardMaterial3D.new()
+	plate_led.albedo_color = Color(0.32, 0.30, 0.28); plate_led.emission_enabled = true
+	plate_led.emission = Color(1.0, 0.90, 0.72); plate_led.emission_energy_multiplier = 0.65
+	var head_mat := StandardMaterial3D.new()
+	head_mat.albedo_color = Color(0.95, 0.98, 1.0); head_mat.emission_enabled = true
+	head_mat.emission = Color(0.94, 0.97, 1.0); head_mat.emission_energy_multiplier = 4.6; head_mat.roughness = 0.05
+	var bronze_mat := StandardMaterial3D.new()
+	bronze_mat.albedo_color = Color(0.60, 0.44, 0.25); bronze_mat.metallic = 0.95; bronze_mat.roughness = 0.19
+	var tire_mat := StandardMaterial3D.new(); tire_mat.albedo_color = Color(0.026, 0.028, 0.032); tire_mat.roughness = 0.26; tire_mat.metallic = 0.05
+	var rotor_mat := StandardMaterial3D.new(); rotor_mat.albedo_color = Color(0.34, 0.35, 0.37); rotor_mat.metallic = 0.90; rotor_mat.roughness = 0.26
+	var chrome_mat := StandardMaterial3D.new(); chrome_mat.albedo_color = Color(0.88, 0.90, 0.92); chrome_mat.metallic = 1.0; chrome_mat.roughness = 0.07
+	var dark_metal := StandardMaterial3D.new(); dark_metal.albedo_color = Color(0.14, 0.15, 0.16); dark_metal.metallic = 0.85; dark_metal.roughness = 0.30
+	var yellow_mat := StandardMaterial3D.new(); yellow_mat.albedo_color = Color(0.95, 0.78, 0.08); yellow_mat.roughness = 0.24; yellow_mat.clearcoat_enabled = true
+	var leather_tan := StandardMaterial3D.new(); leather_tan.albedo_color = Color(0.44, 0.21, 0.10); leather_tan.roughness = 0.58
+	var interior_dark := StandardMaterial3D.new(); interior_dark.albedo_color = Color(0.06, 0.065, 0.07); interior_dark.roughness = 0.76
+	var trim_black := StandardMaterial3D.new(); trim_black.albedo_color = Color(0.035, 0.038, 0.042); trim_black.roughness = 0.46
+
+	var mats := {
+		"paint": paint_mat, "carbon": carbon_mat, "grill": grill_mat,
+		"glass": glass_mat, "tail_glass": tail_glass, "led_ruby": led_ruby,
+		"refl_ruby": refl_ruby, "dark_chrome": dark_chrome, "bezel_black": bezel_black,
+		"plate": plate_mat, "plate_led": plate_led, "head": head_mat,
+		"bronze": bronze_mat, "tire": tire_mat, "rotor": rotor_mat,
+		"chrome": chrome_mat, "dark_metal": dark_metal, "yellow": yellow_mat,
+		"leather_tan": leather_tan, "interior_dark": interior_dark, "trim_black": trim_black,
+	}
+	var car_path := "res://assets/models_mobile/ferrari_mobile_lod.glb" if mobile_4gb_mode else "res://assets/models_v11/ferrari_hero_v11.glb"
+	car_body = (load(car_path) as PackedScene).instantiate()
+	_upgrade_ferrari_materials(car_body, mats)
+	car_root.add_child(car_body)
+
+	var sp_shader := load("res://shaders/mist_card.gdshader")
+	for side in [-1.0, 1.0]:
+		var sm := ShaderMaterial.new(); sm.shader = sp_shader
+		sm.set_shader_parameter("fog_color", Color(0.76, 0.80, 0.86))
+		sm.set_shader_parameter("warm_color", Color(0.96, 0.86, 0.74))
+		sm.set_shader_parameter("opacity", 0.065)
+		sm.set_shader_parameter("warm_mix", 0.20)
+		var q := QuadMesh.new(); q.size = Vector2(0.82, 0.36)
+		var mi := MeshInstance3D.new(); mi.mesh = q
+		mi.position = Vector3(side * 0.90, 0.14, 2.55)
+		mi.rotation.y = deg_to_rad(side * 16.0)
+		mi.material_override = sm
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		car_root.add_child(mi)
+
+
+func _place_car_on_track(s: float, lat: float) -> void:
+	car_s = _wrap_s(s); car_lat = lat
+	var c := track_center(car_s); var r := track_right(car_s)
+	var f := track_tangent(car_s); var u := track_up(car_s)
+	var crown := 0.045 * (1.0 - pow(lat / (ROAD_WIDTH * 0.5), 2.0))
+	car_root.global_transform = Transform3D(Basis.looking_at(f, u), c + r * lat + u * crown)
+
+
+func _update_road_car_uniforms() -> void:
+	var b := car_root.global_transform.basis
+	road_mat.set_shader_parameter("car_pos", car_root.global_position)
+	road_mat.set_shader_parameter("car_forward", -b.z.normalized())
+	road_mat.set_shader_parameter("car_right", b.x.normalized())
+
+
+func _build_cameras() -> void:
+	var cam_attr := CameraAttributesPractical.new()
+	if not mobile_4gb_mode:
+		cam_attr.dof_blur_far_enabled = true
+		cam_attr.dof_blur_far_distance = 1050.0
+		cam_attr.dof_blur_far_transition = 280.0
+		cam_attr.dof_blur_amount = 0.004
+
+	cam_world_positions.clear()
+	for i in range(CAM_CONFIGS.size()):
+		var cfg: Dictionary = CAM_CONFIGS[i]
+		var cam := Camera3D.new(); cam.name = "Cam_%d" % i
+		cam.fov = cfg["fov"]; cam.near = 0.1; cam.far = 3200.0
+		if not mobile_4gb_mode: cam.attributes = cam_attr
+		car_root.add_child(cam); cam.position = cfg["local_pos"]
+		cam.look_at(car_root.to_global(cfg["look_local"]), Vector3.UP)
+		cameras.append(cam); cam_world_positions.append(cam.global_position)
+
+	# Full-circuit high bird's-eye overview showing the entire Serpent's Clover loop + jagged mountain amphitheater!
+	aerial_cam = Camera3D.new(); aerial_cam.name = "AerialCam"
+	aerial_cam.fov = 54.0; aerial_cam.near = 1.0; aerial_cam.far = 3800.0
+	add_child(aerial_cam)
+	aerial_cam.global_position = Vector3(-130.0, 415.0, 690.0)
+	aerial_cam.look_at(Vector3(340.0, 35.0, -50.0), Vector3.UP)
+
+
+func _build_hud() -> void:
+	hud = load("res://scripts/race_hud.gd").new()
+	add_child(hud)
+	hud.call("set_track_loop", loop_pts, total_len, mobile_4gb_mode)
+	var b := car_root.global_transform.basis
+	hud.call("update_state", cur_lap, TOTAL_LAPS, lap_timer, best_lap, car_speed, car_root.global_position, -b.z.normalized(), race_finished)
+
+
+func _set_hud_visible(vis: bool) -> void:
+	if hud: hud.visible = vis
+
+
+func _apply_camera(idx: int) -> void:
+	if idx == 99:
+		for c in cameras: c.current = false
+		aerial_cam.current = true
+		return
+	aerial_cam.current = false
+	active_cam_idx = posmod(idx, cameras.size())
+	for i in range(cameras.size()): cameras[i].current = (i == active_cam_idx)
+
+
+func _move_and_view(s: float, lat: float, cam_idx: int) -> void:
+	_place_car_on_track(s, lat)
+	_update_road_car_uniforms()
+	_apply_camera(cam_idx)
+	if hud:
+		var b := car_root.global_transform.basis
+		hud.call("update_state", cur_lap, TOTAL_LAPS, lap_timer, best_lap, car_speed, car_root.global_position, -b.z.normalized(), race_finished)
+
+
+func _build_post_overlay() -> void:
+	var layer := CanvasLayer.new(); layer.layer = 10
+	var rect := ColorRect.new(); rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var pmat := ShaderMaterial.new(); pmat.shader = load("res://shaders/camera_post.gdshader")
+	pmat.set_shader_parameter("vignette_strength", 0.14)
+	pmat.set_shader_parameter("grain_strength", 0.0)
+	pmat.set_shader_parameter("chroma_strength", 0.0)
+	rect.material = pmat
+	layer.add_child(rect); add_child(layer)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed:
+		match event.keycode:
+			KEY_1: _apply_camera(0)
+			KEY_2: _apply_camera(1)
+			KEY_3: _apply_camera(2)
+			KEY_4: _apply_camera(3)
+			KEY_5: _apply_camera(4)
+			KEY_6: _apply_camera(5)
+			KEY_7: _apply_camera(99)
+			KEY_C: _apply_camera(active_cam_idx + 1)
+			KEY_H:
+				if hud: hud.visible = not hud.visible
+			KEY_R:
+				cur_lap = 1; lap_timer = 0.0; next_sector = 1; race_finished = false; car_speed = 0.0
+				_place_car_on_track(18.0, 1.48); _update_road_car_uniforms()
+
+
+func _process(delta: float) -> void:
+	var throttle := Input.get_axis("ui_down", "ui_up")
+	var steer_in := Input.get_axis("ui_right", "ui_left")
+	if not race_finished:
+		lap_timer += delta
+	car_speed = clampf(car_speed + throttle * 30.0 * delta, -12.0, 74.0) if throttle != 0.0 else move_toward(car_speed, 0.0, 9.0 * delta)
+	if absf(car_speed) > 0.05:
+		var prev_s := car_s
+		car_s = _wrap_s(car_s + car_speed * delta)
+		car_lat = clampf(car_lat - steer_in * clampf(absf(car_speed) * 0.16, 0.0, 6.2) * delta, -3.7, 3.7)
+		_place_car_on_track(car_s, car_lat)
+		_update_road_car_uniforms()
+		# 4-sector anti-cheat checkpoint progression for 3-lap race!
+		var frac := car_s / total_len
+		if next_sector == 1 and frac > 0.25 and frac < 0.45: next_sector = 2
+		elif next_sector == 2 and frac > 0.50 and frac < 0.70: next_sector = 3
+		elif next_sector == 3 and frac > 0.75 and frac < 0.95: next_sector = 4
+		elif next_sector == 4 and prev_s > total_len * 0.85 and car_s < total_len * 0.15:
+			if best_lap <= 0.0 or lap_timer < best_lap: best_lap = lap_timer
+			lap_timer = 0.0; next_sector = 1; cur_lap += 1
+			if cur_lap > TOTAL_LAPS:
+				race_finished = true; cur_lap = TOTAL_LAPS
+	if hud:
+		var b := car_root.global_transform.basis
+		hud.call("update_state", cur_lap, TOTAL_LAPS, lap_timer, best_lap, car_speed, car_root.global_position, -b.z.normalized(), race_finished)
