@@ -16,6 +16,7 @@ const TOTAL_LAPS := 3
 const SAMPLE_N := 1024
 
 @export var mobile_4gb_mode := false
+@export var active_car := "porsche"  # "porsche" (Racing Yellow 911 Carrera 4S) or "ferrari" (458 Spider)
 
 var loop_pts: Array[Vector3] = []
 var loop_tan: Array[Vector3] = []
@@ -62,7 +63,11 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a == "--mobile":
 			mobile_4gb_mode = true
-	print("APEX_PASS_V15_MODE: ", "MOBILE_4GB (GL Compatibility / LOD)" if mobile_4gb_mode else "ULTRA (Forward+ Vulkan)")
+		elif a == "--car=ferrari":
+			active_car = "ferrari"
+		elif a == "--car=porsche":
+			active_car = "porsche"
+	print("APEX_PASS_V15_MODE: ", "MOBILE_4GB (GL Compatibility / LOD)" if mobile_4gb_mode else "ULTRA (Forward+ Vulkan)", " | CAR: ", active_car.to_upper())
 	rng.seed = 20261231
 	_build_closed_loop()
 	_setup_environment()
@@ -75,7 +80,7 @@ func _ready() -> void:
 	_build_guardrail()
 	_build_start_finish_gantry()
 	_build_corner_chevrons()
-	_build_ferrari()
+	_build_active_car()
 	_place_car_on_track(car_s, car_lat)
 	_build_cameras()
 	_build_photogrammetry_nature()
@@ -1107,8 +1112,214 @@ func _upgrade_ferrari_materials(node: Node, mats: Dictionary) -> void:
 		_upgrade_ferrari_materials(ch, mats)
 
 
+func _build_active_car() -> void:
+	if car_body != null and is_instance_valid(car_body):
+		car_body.queue_free()
+		car_body = null
+	if car_root == null:
+		car_root = Node3D.new(); car_root.name = "HeroCar"; add_child(car_root)
+		var sp_shader := load("res://shaders/mist_card.gdshader")
+		for side in [-1.0, 1.0]:
+			var sm := ShaderMaterial.new(); sm.shader = sp_shader
+			sm.set_shader_parameter("fog_color", Color(0.76, 0.80, 0.86))
+			sm.set_shader_parameter("warm_color", Color(0.96, 0.86, 0.74))
+			sm.set_shader_parameter("opacity", 0.065)
+			sm.set_shader_parameter("warm_mix", 0.20)
+			var q := QuadMesh.new(); q.size = Vector2(0.82, 0.36)
+			var mi := MeshInstance3D.new(); mi.mesh = q
+			mi.position = Vector3(side * 0.90, 0.14, 2.55)
+			mi.rotation.y = deg_to_rad(side * 16.0)
+			mi.material_override = sm
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			car_root.add_child(mi)
+	if active_car == "porsche":
+		_build_porsche()
+	else:
+		_build_ferrari()
+
+
+func _upgrade_porsche_materials(node: Node, mats: Dictionary) -> void:
+	if node is MeshInstance3D and node.mesh != null:
+		var m: Mesh = node.mesh; var nm: String = node.name.to_lower()
+		for s in range(m.get_surface_count()):
+			var sm: Material = m.surface_get_material(s)
+			var mname: String = sm.resource_name if sm else ""
+			if "boot.003" in nm or "boot_003" in nm:
+				node.set_surface_override_material(s, mats["rear_badge"])
+			elif "Porsche_Paint_Yellow" in mname: node.set_surface_override_material(s, mats["paint"])
+			elif "Porsche_Lightbar_Ruby" in mname: node.set_surface_override_material(s, mats["lightbar"])
+			elif "Porsche_Crest" in mname: node.set_surface_override_material(s, mats["crest"])
+			elif "Porsche_Plate_Frame" in mname: node.set_surface_override_material(s, mats["plate_frame"])
+			elif "Porsche_Plate_LED" in mname: node.set_surface_override_material(s, mats["plate_led"])
+			elif "Porsche_Plate" in mname: node.set_surface_override_material(s, mats["plate"])
+			elif "Porsche_Tire_Rubber" in mname: node.set_surface_override_material(s, mats["tire"])
+			elif "Porsche_Rim_Forged" in mname: node.set_surface_override_material(s, mats["rim"])
+			elif "Porsche_Brake_Rotor" in mname: node.set_surface_override_material(s, mats["rotor"])
+			elif "Porsche_Caliper_Yellow" in mname: node.set_surface_override_material(s, mats["caliper"])
+			elif "Porsche_Exhaust_Ti" in mname: node.set_surface_override_material(s, mats["exhaust_ti"])
+			elif "Porsche_Exhaust_Soot" in mname: node.set_surface_override_material(s, mats["soot"])
+			elif "Porsche_Gloss_Black" in mname: node.set_surface_override_material(s, mats["gloss_black"])
+			elif "Porsche_Dark_Chrome_Bowl" in mname: node.set_surface_override_material(s, mats["dark_bowl"])
+			elif "Porsche_Carbon" in mname: node.set_surface_override_material(s, mats["carbon"])
+			elif "Porsche_Wheel_Cap" in mname: node.set_surface_override_material(s, mats["wheel_cap"])
+			elif "Porsche_Chrome" in mname: node.set_surface_override_material(s, mats["chrome"])
+			elif "Porsche_Headlight_LED" in mname: node.set_surface_override_material(s, mats["head"])
+			elif "Porsche_Glass_Clear" in mname: node.set_surface_override_material(s, mats["glass_clear"])
+			elif "Porsche_Window_Glass" in mname: node.set_surface_override_material(s, mats["window"])
+			elif "Porsche_Plastic_Satin" in mname: node.set_surface_override_material(s, mats["plastic"])
+			elif "Porsche_Full_Black" in mname: node.set_surface_override_material(s, mats["black"])
+	for ch in node.get_children():
+		_upgrade_porsche_materials(ch, mats)
+
+
+func _build_porsche() -> void:
+	var paint_mat := ShaderMaterial.new()
+	paint_mat.shader = load("res://shaders/car_paint_porsche_yellow.gdshader")
+	paint_mat.set_shader_parameter("rain_normal", load(_tex_path("res://assets/textures_v12/rain_droplets_normal.png", "res://assets/textures_mobile/rain_droplets_normal.png")))
+	paint_mat.set_shader_parameter("rain_mask", load(_tex_path("res://assets/textures_v12/rain_droplets_mask.png", "res://assets/textures_mobile/rain_droplets_mask.png")))
+
+	var tex_shiny_base := load("res://assets/textures_porsche/tex_shiny_baseColor.png")
+	var tex_shiny_em := load("res://assets/textures_porsche/tex_shiny_emissive.png")
+
+	var lightbar_mat := ShaderMaterial.new()
+	lightbar_mat.shader = load("res://shaders/porsche_taillight.gdshader")
+	lightbar_mat.set_shader_parameter("base_tex", tex_shiny_base)
+	lightbar_mat.set_shader_parameter("emissive_tex", tex_shiny_em)
+	lightbar_mat.set_shader_parameter("emission_strength", 3.1)
+
+	# Floating satin-black Porsche SportDesign lettering straight on Racing Yellow paint!
+	var rear_badge_mat := StandardMaterial3D.new()
+	rear_badge_mat.albedo_color = Color(0.055, 0.058, 0.065)
+	rear_badge_mat.albedo_texture = tex_shiny_base
+	rear_badge_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	rear_badge_mat.alpha_scissor_threshold = 0.28
+	rear_badge_mat.metallic = 0.72; rear_badge_mat.roughness = 0.22
+	rear_badge_mat.clearcoat_enabled = true; rear_badge_mat.clearcoat = 0.85; rear_badge_mat.clearcoat_roughness = 0.08
+	rear_badge_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var crest_mat := StandardMaterial3D.new()
+	crest_mat.albedo_texture = load("res://assets/textures_porsche/logo_baseColor.png")
+	crest_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	crest_mat.alpha_scissor_threshold = 0.35
+	crest_mat.metallic = 0.58; crest_mat.roughness = 0.14
+	crest_mat.clearcoat_enabled = true; crest_mat.clearcoat = 1.0; crest_mat.clearcoat_roughness = 0.02
+
+	var plate_mat := StandardMaterial3D.new()
+	plate_mat.albedo_color = Color(0.84, 0.86, 0.85)
+	plate_mat.albedo_texture = load("res://assets/textures_porsche/license_plate_apex_911.png")
+	plate_mat.normal_enabled = true
+	plate_mat.normal_texture = load("res://assets/textures_porsche/license_plate_apex_911_normal.png")
+	plate_mat.normal_scale = 1.25
+	plate_mat.metallic = 0.36; plate_mat.roughness = 0.28
+	plate_mat.clearcoat_enabled = true; plate_mat.clearcoat = 0.45; plate_mat.clearcoat_roughness = 0.10
+
+	var plate_frame := StandardMaterial3D.new()
+	plate_frame.albedo_color = Color(0.018, 0.020, 0.024); plate_frame.metallic = 0.45; plate_frame.roughness = 0.28
+	plate_frame.clearcoat_enabled = true; plate_frame.clearcoat = 0.65; plate_frame.clearcoat_roughness = 0.14
+
+	var plate_led := StandardMaterial3D.new()
+	plate_led.albedo_color = Color(0.75, 0.80, 0.88); plate_led.emission_enabled = true
+	plate_led.emission = Color(0.95, 0.96, 1.0); plate_led.emission_energy_multiplier = 1.8
+
+	var tire_mat := StandardMaterial3D.new()
+	tire_mat.albedo_color = Color(0.020, 0.022, 0.026)
+	tire_mat.normal_enabled = true
+	tire_mat.normal_texture = load("res://assets/textures_porsche/rubber_normal.png")
+	tire_mat.normal_scale = 1.5
+	tire_mat.roughness_texture = load("res://assets/textures_porsche/rubber_metallicRoughness.png")
+	tire_mat.roughness = 0.26; tire_mat.metallic = 0.05
+
+	var rim_mat := StandardMaterial3D.new()
+	rim_mat.albedo_color = Color(0.54, 0.56, 0.60)  # Crisp Porsche Satin Silver-Platinum forged alloy
+	rim_mat.metallic = 0.96; rim_mat.roughness = 0.16
+	rim_mat.clearcoat_enabled = true; rim_mat.clearcoat = 0.78; rim_mat.clearcoat_roughness = 0.05
+
+	var rotor_mat := StandardMaterial3D.new()
+	rotor_mat.albedo_color = Color(1.25, 1.25, 1.30)
+	rotor_mat.albedo_texture = load("res://assets/textures_porsche/rotor_drilled_albedo.png")
+	rotor_mat.normal_enabled = true
+	rotor_mat.normal_texture = load("res://assets/textures_porsche/rotor_drilled_normal.png")
+	rotor_mat.normal_scale = 1.35
+	rotor_mat.roughness_texture = load("res://assets/textures_porsche/rotor_drilled_rough.png")
+	rotor_mat.metallic = 0.88; rotor_mat.roughness = 0.30
+
+	var caliper_mat := StandardMaterial3D.new()
+	caliper_mat.albedo_color = Color(1.0, 0.76, 0.005)
+	caliper_mat.metallic = 0.08; caliper_mat.roughness = 0.11
+	caliper_mat.clearcoat_enabled = true; caliper_mat.clearcoat = 1.0; caliper_mat.clearcoat_roughness = 0.015
+
+	var exhaust_ti := StandardMaterial3D.new()
+	exhaust_ti.albedo_texture = load("res://assets/textures_porsche/titanium_exhaust_tint.png")
+	exhaust_ti.metallic = 0.98; exhaust_ti.roughness = 0.13
+	exhaust_ti.clearcoat_enabled = true; exhaust_ti.clearcoat = 0.55; exhaust_ti.clearcoat_roughness = 0.06
+
+	var soot_mat := StandardMaterial3D.new()
+	soot_mat.albedo_color = Color(0.007, 0.007, 0.008); soot_mat.roughness = 0.95; soot_mat.metallic = 0.04
+
+	var gloss_black := StandardMaterial3D.new()
+	gloss_black.albedo_color = Color(0.014, 0.016, 0.020); gloss_black.metallic = 0.62; gloss_black.roughness = 0.075
+	gloss_black.clearcoat_enabled = true; gloss_black.clearcoat = 1.0; gloss_black.clearcoat_roughness = 0.014
+
+	var dark_bowl := StandardMaterial3D.new()
+	dark_bowl.albedo_color = Color(0.045, 0.049, 0.056); dark_bowl.metallic = 0.96; dark_bowl.roughness = 0.13
+
+	var carbon_mat := StandardMaterial3D.new()
+	carbon_mat.albedo_texture = load("res://assets/textures/carbon_albedo.png")
+	carbon_mat.normal_enabled = true; carbon_mat.normal_texture = load("res://assets/textures/carbon_normal.png")
+	carbon_mat.normal_scale = 1.25; carbon_mat.uv1_scale = Vector3(6, 6, 6)
+	carbon_mat.metallic = 0.30; carbon_mat.roughness = 0.15
+	carbon_mat.clearcoat_enabled = true; carbon_mat.clearcoat = 1.0; carbon_mat.clearcoat_roughness = 0.035
+
+	var wheel_cap := StandardMaterial3D.new()
+	wheel_cap.albedo_texture = load("res://assets/textures_porsche/wheel_center_cap.png")
+	wheel_cap.metallic = 0.54; wheel_cap.roughness = 0.15
+	wheel_cap.clearcoat_enabled = true; wheel_cap.clearcoat = 1.0; wheel_cap.clearcoat_roughness = 0.025
+
+	var chrome_mat := StandardMaterial3D.new()
+	chrome_mat.albedo_color = Color(0.90, 0.92, 0.95); chrome_mat.metallic = 1.0; chrome_mat.roughness = 0.06
+
+	var head_mat := StandardMaterial3D.new()
+	head_mat.albedo_color = Color(0.95, 0.98, 1.0); head_mat.emission_enabled = true
+	head_mat.emission = Color(0.94, 0.97, 1.0); head_mat.emission_energy_multiplier = 4.8; head_mat.roughness = 0.04
+
+	var glass_clear := StandardMaterial3D.new()
+	glass_clear.albedo_color = Color(0.86, 0.90, 0.94, 0.20); glass_clear.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass_clear.metallic = 0.22; glass_clear.roughness = 0.015
+	glass_clear.clearcoat_enabled = true; glass_clear.clearcoat = 1.0; glass_clear.clearcoat_roughness = 0.01
+
+	var window_mat := StandardMaterial3D.new()
+	window_mat.albedo_color = Color(0.03, 0.045, 0.055, 0.56); window_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	window_mat.normal_enabled = true
+	window_mat.normal_texture = load(_tex_path("res://assets/textures_v12/rain_droplets_normal.png", "res://assets/textures_mobile/rain_droplets_normal.png"))
+	window_mat.normal_scale = 0.28; window_mat.uv1_scale = Vector3(3.5, 3.5, 3.5)
+	window_mat.metallic = 0.46; window_mat.roughness = 0.018
+	window_mat.clearcoat_enabled = true; window_mat.clearcoat = 1.0; window_mat.clearcoat_roughness = 0.01
+
+	var plastic_mat := StandardMaterial3D.new()
+	plastic_mat.albedo_color = Color(0.028, 0.030, 0.034); plastic_mat.metallic = 0.14; plastic_mat.roughness = 0.36
+	plastic_mat.clearcoat_enabled = true; plastic_mat.clearcoat = 0.35; plastic_mat.clearcoat_roughness = 0.20
+
+	var black_mat := StandardMaterial3D.new()
+	black_mat.albedo_color = Color(0.015, 0.017, 0.020); black_mat.roughness = 0.72
+
+	var mats := {
+		"paint": paint_mat, "lightbar": lightbar_mat, "rear_badge": rear_badge_mat,
+		"crest": crest_mat, "plate": plate_mat, "plate_frame": plate_frame, "plate_led": plate_led,
+		"tire": tire_mat, "rim": rim_mat, "rotor": rotor_mat, "caliper": caliper_mat,
+		"exhaust_ti": exhaust_ti, "soot": soot_mat, "gloss_black": gloss_black,
+		"dark_bowl": dark_bowl, "carbon": carbon_mat, "wheel_cap": wheel_cap,
+		"chrome": chrome_mat, "head": head_mat, "glass_clear": glass_clear,
+		"window": window_mat, "plastic": plastic_mat, "black": black_mat,
+	}
+	var car_path := "res://assets/models_mobile/porsche_911_mobile_lod.glb" if mobile_4gb_mode else "res://assets/models_porsche/porsche_911_hero.glb"
+	car_body = (load(car_path) as PackedScene).instantiate()
+	_upgrade_porsche_materials(car_body, mats)
+	car_root.add_child(car_body)
+
+
 func _build_ferrari() -> void:
-	car_root = Node3D.new(); car_root.name = "Ferrari458"; add_child(car_root)
+	if car_root == null:
+		car_root = Node3D.new(); car_root.name = "HeroCar"; add_child(car_root)
 	var paint_mat := ShaderMaterial.new(); paint_mat.shader = load("res://shaders/car_paint_v12.gdshader")
 	paint_mat.set_shader_parameter("rain_normal", load(_tex_path("res://assets/textures_v12/rain_droplets_normal.png", "res://assets/textures_mobile/rain_droplets_normal.png")))
 	paint_mat.set_shader_parameter("rain_mask", load(_tex_path("res://assets/textures_v12/rain_droplets_mask.png", "res://assets/textures_mobile/rain_droplets_mask.png")))
@@ -1182,21 +1393,6 @@ func _build_ferrari() -> void:
 	car_body = (load(car_path) as PackedScene).instantiate()
 	_upgrade_ferrari_materials(car_body, mats)
 	car_root.add_child(car_body)
-
-	var sp_shader := load("res://shaders/mist_card.gdshader")
-	for side in [-1.0, 1.0]:
-		var sm := ShaderMaterial.new(); sm.shader = sp_shader
-		sm.set_shader_parameter("fog_color", Color(0.76, 0.80, 0.86))
-		sm.set_shader_parameter("warm_color", Color(0.96, 0.86, 0.74))
-		sm.set_shader_parameter("opacity", 0.065)
-		sm.set_shader_parameter("warm_mix", 0.20)
-		var q := QuadMesh.new(); q.size = Vector2(0.82, 0.36)
-		var mi := MeshInstance3D.new(); mi.mesh = q
-		mi.position = Vector3(side * 0.90, 0.14, 2.55)
-		mi.rotation.y = deg_to_rad(side * 16.0)
-		mi.material_override = sm
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		car_root.add_child(mi)
 
 
 func _place_car_on_track(s: float, lat: float) -> void:
@@ -1294,6 +1490,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_6: _apply_camera(5)
 			KEY_7: _apply_camera(99)
 			KEY_C: _apply_camera(active_cam_idx + 1)
+			KEY_V:
+				active_car = "ferrari" if active_car == "porsche" else "porsche"
+				print("SWITCHED CAR TO: ", active_car.to_upper())
+				_build_active_car()
 			KEY_H:
 				if hud: hud.visible = not hud.visible
 			KEY_R:
