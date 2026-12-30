@@ -289,18 +289,17 @@ func _setup_environment() -> void:
 		env.fog_sky_affect = 0.04
 	else:
 		env.ssr_enabled = true
-		env.ssr_max_steps = 96
-		env.ssr_fade_in = 0.04
+		env.ssr_max_steps = 64
+		env.ssr_fade_in = 0.12
 		env.ssr_fade_out = 2.0
-		env.ssr_depth_tolerance = 0.14
+		env.ssr_depth_tolerance = 1.8
 		env.ssao_enabled = true
-		env.ssao_radius = 1.25
-		env.ssao_intensity = 2.6
-		env.ssao_power = 1.5
-		env.ssao_detail = 0.80
-		env.ssil_enabled = true
-		env.ssil_radius = 3.2
-		env.ssil_intensity = 0.95
+		env.ssao_radius = 1.15
+		env.ssao_intensity = 1.0
+		env.ssao_power = 1.25
+		env.ssao_detail = 0.0
+		env.ssao_horizon = 0.22
+		env.ssil_enabled = false
 		env.glow_enabled = true
 		env.glow_intensity = 0.26
 		env.glow_strength = 0.60
@@ -328,8 +327,8 @@ func _setup_environment() -> void:
 	sun.light_energy = 2.45
 	sun.light_volumetric_fog_energy = 1.85
 	sun.shadow_enabled = true
-	sun.shadow_bias = 0.045 if mobile_4gb_mode else 0.03
-	sun.shadow_normal_bias = 1.65 if mobile_4gb_mode else 1.25
+	sun.shadow_bias = 0.06 if mobile_4gb_mode else 0.05
+	sun.shadow_normal_bias = 2.0 if mobile_4gb_mode else 1.85
 	sun.shadow_blur = 1.35
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if mobile_4gb_mode else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	sun.directional_shadow_max_distance = 100.0 if mobile_4gb_mode else 195.0
@@ -434,7 +433,7 @@ func _build_valley_basin() -> void:
 	st.generate_normals()
 
 	var mmat := ShaderMaterial.new()
-	mmat.shader = load("res://shaders/alpine_terrain_v14.gdshader")
+	mmat.shader = load("res://shaders/alpine_terrain_v17.gdshader")
 	mmat.set_shader_parameter("is_valley", 1.0)
 	mmat.set_shader_parameter("rock_albedo", load(_tex_path("res://assets/textures_v10/mossy_rock_diffuse.jpg", "res://assets/textures_mobile/mossy_rock_diffuse.jpg")))
 	mmat.set_shader_parameter("rock_normal", load(_tex_path("res://assets/textures_v10/mossy_rock_nor_gl.jpg", "res://assets/textures_mobile/mossy_rock_nor_gl.jpg")))
@@ -537,7 +536,7 @@ func _build_road() -> void:
 
 	road_mat = ShaderMaterial.new()
 	if mobile_4gb_mode:
-		road_mat.shader = load("res://shaders/wet_asphalt_v15_mobile.gdshader")
+		road_mat.shader = load("res://shaders/asphalt_v17_mobile.gdshader")
 		road_mat.set_shader_parameter("asphalt_albedo", load("res://assets/textures_mobile/asphalt_04_diffuse.jpg"))
 		road_mat.set_shader_parameter("asphalt_normal", load("res://assets/textures_mobile/asphalt_04_nor_gl.jpg"))
 		road_mat.set_shader_parameter("asphalt_rough", load("res://assets/textures_mobile/asphalt_04_rough.jpg"))
@@ -546,7 +545,7 @@ func _build_road() -> void:
 		road_mat.set_shader_parameter("leaves_albedo", load("res://assets/textures_mobile/brown_mud_leaves_01_diffuse.jpg"))
 		road_mat.set_shader_parameter("sky_panorama", load("res://assets/textures_mobile/sky_panorama_m.jpg"))
 	else:
-		road_mat.shader = load("res://shaders/wet_asphalt_v15.gdshader")
+		road_mat.shader = load("res://shaders/asphalt_v17.gdshader")
 		road_mat.set_shader_parameter("asphalt_albedo", load("res://assets/textures_v10/asphalt_04_diffuse.jpg"))
 		road_mat.set_shader_parameter("asphalt_normal", load("res://assets/textures_v10/asphalt_04_nor_gl.jpg"))
 		road_mat.set_shader_parameter("asphalt_rough", load("res://assets/textures_v10/asphalt_04_rough.jpg"))
@@ -556,6 +555,7 @@ func _build_road() -> void:
 		road_mat.set_shader_parameter("leaves_normal", load("res://assets/textures_v11/brown_mud_leaves_01_nor_gl.jpg"))
 		road_mat.set_shader_parameter("sky_panorama", load("res://assets/textures_v11/sky_panorama_v11.jpg"))
 	road_mat.set_shader_parameter("sun_dir", env_sun_dir)
+	road_mat.set_shader_parameter("total_track_len", total_len)
 
 	var mi := MeshInstance3D.new(); mi.name = "RoadMesh"; mi.mesh = st.commit(); mi.material_override = road_mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -622,7 +622,7 @@ func _build_terrain() -> void:
 	st.generate_normals()
 
 	var tmat := ShaderMaterial.new()
-	tmat.shader = load("res://shaders/alpine_terrain_v14.gdshader")
+	tmat.shader = load("res://shaders/alpine_terrain_v17.gdshader")
 	tmat.set_shader_parameter("rock_albedo", load(_tex_path("res://assets/textures_v10/mossy_rock_diffuse.jpg", "res://assets/textures_mobile/mossy_rock_diffuse.jpg")))
 	tmat.set_shader_parameter("rock_normal", load(_tex_path("res://assets/textures_v10/mossy_rock_nor_gl.jpg", "res://assets/textures_mobile/mossy_rock_nor_gl.jpg")))
 	tmat.set_shader_parameter("rock_disp", load(_tex_path("res://assets/textures_v10/mossy_rock_displacement.jpg", "res://assets/textures_mobile/mossy_rock_displacement.jpg")))
@@ -922,82 +922,138 @@ func _collect_meshes(node: Node, out_list: Array[Dictionary]) -> void:
 
 
 func _spawn_mm(parts: Array[Dictionary], transforms: Array[Transform3D],
-		mat_override: Material, cast_sh: bool, label: String, per_name_mats: Dictionary = {}) -> void:
+		mat_override: Material, cast_sh: bool, label: String, per_name_mats: Dictionary = {}, vis_end: float = 0.0) -> void:
 	if transforms.is_empty(): return
-	for p in parts:
-		var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = p["mesh"]; mm.instance_count = transforms.size()
-		for i in range(transforms.size()):
-			mm.set_instance_transform(i, transforms[i] * (p["transform"] as Transform3D))
-		var mmi := MultiMeshInstance3D.new(); mmi.name = "%s_%s" % [label, p["name"]]
-		mmi.multimesh = mm
-		if per_name_mats.has(p["name"]): mmi.material_override = per_name_mats[p["name"]]
-		elif mat_override != null: mmi.material_override = mat_override
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_sh else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(mmi)
+	if vis_end <= 0.0:
+		for p in parts:
+			var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = p["mesh"]; mm.instance_count = transforms.size()
+			for i in range(transforms.size()):
+				mm.set_instance_transform(i, transforms[i] * (p["transform"] as Transform3D))
+			var mmi := MultiMeshInstance3D.new(); mmi.name = "%s_%s" % [label, p["name"]]
+			mmi.multimesh = mm
+			if per_name_mats.has(p["name"]): mmi.material_override = per_name_mats[p["name"]]
+			elif mat_override != null: mmi.material_override = mat_override
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_sh else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(mmi)
+		return
+	# Spatial 220m chunking so visibility_range_end culls distant valley cells cleanly without hiding nearby flora!
+	var cells: Dictionary = {}
+	for xf in transforms:
+		var key := Vector2i(int(floorf(xf.origin.x / 220.0)), int(floorf(xf.origin.z / 220.0)))
+		if not cells.has(key): cells[key] = []
+		cells[key].append(xf)
+	for key in cells.keys():
+		var bucket: Array = cells[key]
+		for p in parts:
+			var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = p["mesh"]; mm.instance_count = bucket.size()
+			for i in range(bucket.size()):
+				mm.set_instance_transform(i, (bucket[i] as Transform3D) * (p["transform"] as Transform3D))
+			var mmi := MultiMeshInstance3D.new(); mmi.name = "%s_%d_%d_%s" % [label, key.x, key.y, p["name"]]
+			mmi.multimesh = mm
+			if per_name_mats.has(p["name"]): mmi.material_override = per_name_mats[p["name"]]
+			elif mat_override != null: mmi.material_override = mat_override
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_sh else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mmi.visibility_range_end = vis_end
+			mmi.visibility_range_end_margin = 45.0
+			mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			add_child(mmi)
 
 
-func _make_foliage_v11(tex_path: String, wind: float, tint: Color, ground_plant: float = 0.0) -> ShaderMaterial:
+func _make_foliage_v17(tex_path: String, norm_path: String, wind: float, tint: Color, ground_plant: float = 0.0, norm_depth: float = 0.95) -> ShaderMaterial:
 	var sm := ShaderMaterial.new()
-	sm.shader = load("res://shaders/foliage_v11.gdshader")
+	sm.shader = load("res://shaders/foliage_v17.gdshader")
 	sm.set_shader_parameter("albedo_tex", load(tex_path))
+	if norm_path != "":
+		sm.set_shader_parameter("normal_tex", load(norm_path))
+		sm.set_shader_parameter("has_normal", 1.0)
+	else:
+		sm.set_shader_parameter("has_normal", 0.0)
+	sm.set_shader_parameter("normal_depth", norm_depth)
 	sm.set_shader_parameter("sun_dir", env_sun_dir)
 	sm.set_shader_parameter("wind_strength", wind)
 	sm.set_shader_parameter("tint_mod", tint)
+	sm.set_shader_parameter("alpha_cutoff", 0.34)
 	sm.set_shader_parameter("is_ground_plant", ground_plant)
 	return sm
 
 
 func _build_photogrammetry_nature() -> void:
+	# V17 Bark matching our approved V6.2 deeply furrowed mossy cinnamon Douglas Fir!
 	var bark_mat := StandardMaterial3D.new()
 	bark_mat.albedo_texture = load(_tex_path("res://assets/textures_v11/knotted_pine_bark_diffuse.jpg", "res://assets/textures_mobile/knotted_pine_bark_diffuse.jpg"))
 	bark_mat.normal_enabled = true
 	bark_mat.normal_texture = load(_tex_path("res://assets/textures_v11/knotted_pine_bark_nor_gl.jpg", "res://assets/textures_mobile/knotted_pine_bark_nor_gl.jpg"))
-	bark_mat.normal_scale = 1.65; bark_mat.albedo_color = Color(0.55, 0.48, 0.42); bark_mat.roughness = 0.86
+	bark_mat.normal_scale = 2.0; bark_mat.albedo_color = Color(0.58, 0.48, 0.39); bark_mat.roughness = 0.88
 
-	var bough_a := _make_foliage_v11("res://assets/textures_v2/ph_fir_bough_clean.png", 0.045, Color(0.56, 0.68, 0.46), 0.0)
-	var bough_b := _make_foliage_v11("res://assets/textures_v2/ph_fir_bough_clean.png", 0.055, Color(0.45, 0.58, 0.39), 0.0)
-	var bough_c := _make_foliage_v11("res://assets/textures_v2/ph_fir_bough_clean.png", 0.040, Color(0.50, 0.62, 0.42), 0.0)
-	var fern_mat := _make_foliage_v11("res://assets/models_v2/ph_fern_fern_02_diff_1k.png", 0.05, Color(0.54, 0.68, 0.44), 1.0)
-	var shrub_mat := _make_foliage_v11("res://assets/models_v2/ph_shrub_shrub_02_diff_1k.png", 0.035, Color(0.48, 0.62, 0.40), 1.0)
-	var grass_mat := _make_foliage_v11("res://assets/models_v2/ph_grass_grass_medium_01_diff_1k.png", 0.08, Color(0.58, 0.66, 0.42), 1.0)
+	# Exact V6.2 orthographic baked PBR sprig atlas + normal map, saturated deep emerald-blue-green!
+	var sprig_alb := "res://assets/textures_v17/fir_sprig_v17_albedo.png"
+	var sprig_nrm := "res://assets/textures_v17/fir_sprig_v17_normal.png"
+	var bough_a := _make_foliage_v17(sprig_alb, sprig_nrm, 0.045, Color(0.56, 0.76, 0.48), 0.0, 0.64)
+	var bough_b := _make_foliage_v17(sprig_alb, sprig_nrm, 0.052, Color(0.46, 0.68, 0.42), 0.0, 0.64)
+	var bough_c := _make_foliage_v17(sprig_alb, sprig_nrm, 0.038, Color(0.52, 0.72, 0.44), 0.0, 0.64)
 
-	var fir_a := _extract_glb_meshes("res://assets/models_v11/cinema_fir_v11_a.glb")
-	var fir_b := _extract_glb_meshes("res://assets/models_v11/cinema_fir_v11_b.glb")
-	var fir_c := _extract_glb_meshes("res://assets/models_v11/cinema_fir_v11_c.glb")
-	var b1m := _extract_glb_meshes("res://assets/models_v2/ph_boulder_01.glb")
-	var b2m := _extract_glb_meshes("res://assets/models_v2/ph_boulder_02.glb")
-	var b3m := _extract_glb_meshes("res://assets/models_v2/ph_boulder_03.glb")
-	var ferns := _extract_glb_meshes("res://assets/models_v2/ph_fern.glb")
-	var shrubs := _extract_glb_meshes("res://assets/models_v2/ph_shrub.glb")
-	var grasses := _extract_glb_meshes("res://assets/models_v2/ph_grass.glb")
+	# Multi-species V17 baked fern/shrub/grass PBR atlases + CC0 Polyhaven ferns/shrubs!
+	var ferns_alb := "res://assets/textures_v17/ferns_v17_atlas.png"
+	var ferns_nrm := "res://assets/textures_v17/ferns_v17_normal.png"
+	var grass_alb := "res://assets/textures_v17/grass_v17_atlas.png"
+	var grass_nrm := "res://assets/textures_v17/grass_v17_normal.png"
+	var f_sword_mat := _make_foliage_v17(ferns_alb, ferns_nrm, 0.055, Color(0.76, 0.94, 0.66), 1.0, 0.54)
+	var f_lady_mat := _make_foliage_v17(ferns_alb, ferns_nrm, 0.062, Color(0.84, 1.02, 0.64), 1.0, 0.52)
+	var f_deer_mat := _make_foliage_v17(ferns_alb, ferns_nrm, 0.042, Color(0.68, 0.88, 0.58), 1.0, 0.54)
+	var s_salal_mat := _make_foliage_v17(ferns_alb, ferns_nrm, 0.032, Color(0.68, 0.86, 0.62), 1.0, 0.54)
+	var g_fescue_mat := _make_foliage_v17(grass_alb, grass_nrm, 0.088, Color(0.78, 0.96, 0.64), 1.0, 0.46)
+	var g_sedge_mat := _make_foliage_v17(grass_alb, grass_nrm, 0.095, Color(0.92, 0.90, 0.68), 1.0, 0.46)
+	var ph_fern_mat := _make_foliage_v17("res://assets/models_v2/ph_fern_fern_02_diff_1k.png", "", 0.050, Color(0.64, 0.82, 0.52), 1.0, 0.0)
+	var ph_shrub_mat := _make_foliage_v17("res://assets/models_v2/ph_shrub_shrub_02_diff_1k.png", "", 0.036, Color(0.58, 0.76, 0.48), 1.0, 0.0)
+
+	# Approved V6.2-derived real-time Douglas Firs + fractured rocks/scree + 8 undergrowth species!
+	var fir_a := _extract_glb_meshes("res://assets/models_v17/fir_v17_a.glb")
+	var fir_b := _extract_glb_meshes("res://assets/models_v17/fir_v17_b.glb")
+	var fir_c := _extract_glb_meshes("res://assets/models_v17/fir_v17_c.glb")
+	var b1m := _extract_glb_meshes("res://assets/models_v17/rock_v17_a.glb")
+	var b2m := _extract_glb_meshes("res://assets/models_v17/rock_v17_b.glb")
+	var b3m := _extract_glb_meshes("res://assets/models_v17/rock_v17_c.glb")
+	var scree_m := _extract_glb_meshes("res://assets/models_v17/scree_cluster_v17.glb")
+	var f_sword_m := _extract_glb_meshes("res://assets/models_v17/fern_sword_v17.glb")
+	var f_lady_m := _extract_glb_meshes("res://assets/models_v17/fern_lady_v17.glb")
+	var f_deer_m := _extract_glb_meshes("res://assets/models_v17/fern_deer_v17.glb")
+	var s_salal_m := _extract_glb_meshes("res://assets/models_v17/shrub_salal_v17.glb")
+	var g_fescue_m := _extract_glb_meshes("res://assets/models_v17/grass_fescue_v17.glb")
+	var g_sedge_m := _extract_glb_meshes("res://assets/models_v17/grass_sedge_v17.glb")
+	var ph_ferns_m := _extract_glb_meshes("res://assets/models_v2/ph_fern.glb")
+	var ph_shrubs_m := _extract_glb_meshes("res://assets/models_v2/ph_shrub.glb")
 
 	var tr_a: Array[Transform3D] = []; var tr_b: Array[Transform3D] = []; var tr_c: Array[Transform3D] = []
-	var b1: Array[Transform3D] = []; var b2: Array[Transform3D] = []; var b3: Array[Transform3D] = []
-	var frn: Array[Transform3D] = []; var shr: Array[Transform3D] = []; var grs: Array[Transform3D] = []
+	var b1: Array[Transform3D] = []; var b2: Array[Transform3D] = []; var b3: Array[Transform3D] = []; var scr: Array[Transform3D] = []
+	var fs: Array[Transform3D] = []; var fl: Array[Transform3D] = []; var fd: Array[Transform3D] = []; var ss: Array[Transform3D] = []
+	var gf: Array[Transform3D] = []; var gs: Array[Transform3D] = []; var pf: Array[Transform3D] = []; var ps: Array[Transform3D] = []
 
-	var n_trees := 1300 if mobile_4gb_mode else 2050
-	var n_valley_trees := 550 if mobile_4gb_mode else 1050
-	var n_boulders := 580 if mobile_4gb_mode else 940
-	var n_ferns := 1350 if mobile_4gb_mode else 2400
-	var n_shrubs := 620 if mobile_4gb_mode else 1050
-	var n_grass := 1500 if mobile_4gb_mode else 2600
+	# Mobile 4GB keeps IDENTICAL lush foreground trees/rocks/ferns/grass/scree species & density!
+	# visibility_range_end culls tiny km-away undergrowth so 4GB mobile stays blazingly fast!
+	var n_trees := 1700 if mobile_4gb_mode else 2100
+	var n_valley_trees := 560 if mobile_4gb_mode else 1020
+	var n_boulders := 1350 if mobile_4gb_mode else 1850
+	var n_scree := 1950 if mobile_4gb_mode else 2600
+	var n_ferns_each := 1900 if mobile_4gb_mode else 2600
+	var n_shrubs_each := 820 if mobile_4gb_mode else 1100
+	var n_grass_each := 3600 if mobile_4gb_mode else 4800
 
 	for i in range(n_trees):
 		var s := rng.randf_range(0.0, total_len)
 		var is_left := rng.randf() < 0.60
-		var lat := rng.randf_range(-34.0, -11.5) if is_left else rng.randf_range(15.2, 35.5)
+		var lat := rng.randf_range(-34.0, -11.6) if is_left else rng.randf_range(15.2, 35.5)
 		var p := track_center(s) + track_right(s) * lat
 		p.y += _terrain_height_offset(s, lat) - 0.85
 		if _is_near_any_road(p, 11.4) or _is_near_cam(p, 5.5): continue
-		var sc := rng.randf_range(0.80, 1.42)
-		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc * 0.92, sc * rng.randf_range(1.00, 1.24), sc * 0.92)), p)
+		var sc := rng.randf_range(0.78, 1.38)
+		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc * 0.94, sc * rng.randf_range(0.98, 1.22), sc * 0.94)), p)
 		var pk := rng.randi() % 3
 		if pk == 0: tr_a.append(xf)
 		elif pk == 1: tr_b.append(xf)
 		else: tr_c.append(xf)
 
-	# Distant alpine valley conifers properly scaled so towering North Cascades spires read dramatically above the forest!
 	for i in range(n_valley_trees):
 		var ang := rng.randf_range(0.0, TAU)
 		var rad := rng.randf_range(130.0, 740.0)
@@ -1006,8 +1062,8 @@ func _build_photogrammetry_nature() -> void:
 		var vp := Vector3(vx, 0.0, vz)
 		if _is_near_any_road(vp, 44.0): continue
 		vp.y = _valley_height(vx, vz) - 1.2
-		var vsc := rng.randf_range(0.88, 1.48)
-		var vxf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(vsc * 0.95, vsc * rng.randf_range(1.02, 1.24), vsc * 0.95)), vp)
+		var vsc := rng.randf_range(0.88, 1.46)
+		var vxf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(vsc * 0.96, vsc * rng.randf_range(1.00, 1.22), vsc * 0.96)), vp)
 		var vpk := rng.randi() % 3
 		if vpk == 0: tr_a.append(vxf)
 		elif vpk == 1: tr_b.append(vxf)
@@ -1016,66 +1072,102 @@ func _build_photogrammetry_nature() -> void:
 	for i in range(n_boulders):
 		var s := rng.randf_range(0.0, total_len)
 		var lat := 0.0; var sc := 0.0; var sink := 0.0
-		if i < int(n_boulders * 0.25):
-			lat = rng.randf_range(-7.10, -5.50); sc = rng.randf_range(0.18, 0.36); sink = sc * 0.58
+		if i < int(n_boulders * 0.42):
+			lat = rng.randf_range(-8.8, -5.55) if rng.randf() < 0.78 else rng.randf_range(6.45, 8.60)
+			sc = rng.randf_range(0.28, 0.68); sink = sc * 0.42
 		else:
-			lat = rng.randf_range(-19.0, -10.4) if rng.randf() < 0.88 else rng.randf_range(7.8, 13.0)
-			sc = rng.randf_range(1.05, 2.25); sink = sc * 1.15
+			lat = rng.randf_range(-19.5, -8.8) if rng.randf() < 0.85 else rng.randf_range(8.0, 14.5)
+			sc = rng.randf_range(0.92, 2.25); sink = sc * 0.60
 		var p := track_center(s) + track_right(s) * lat
 		p.y += _terrain_height_offset(s, lat) - sink
-		if _is_near_any_road(p, 5.3) or _is_near_cam(p, 2.4): continue
-		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc * rng.randf_range(1.0, 1.35), sc * rng.randf_range(0.62, 0.92), sc * rng.randf_range(1.0, 1.35))), p)
+		if _is_near_any_road(p, 5.25) or _is_near_cam(p, 2.2): continue
+		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc * rng.randf_range(0.95, 1.35), sc * rng.randf_range(0.75, 1.15), sc * rng.randf_range(0.95, 1.35))), p)
 		var pick := rng.randi() % 3
 		if pick == 0: b1.append(xf)
 		elif pick == 1: b2.append(xf)
 		else: b3.append(xf)
 
-	for i in range(n_ferns):
+	# Dense small angular roadside scree stones & slate chips lining shoulders, ditches & bank toes!
+	for i in range(n_scree):
 		var s := rng.randf_range(0.0, total_len)
-		var is_left := rng.randf() < 0.65
-		var lat := rng.randf_range(-18.5, -7.2) if is_left else rng.randf_range(6.9, 12.2)
+		var lat := rng.randf_range(-10.8, -5.25) if rng.randf() < 0.72 else rng.randf_range(5.35, 9.2)
 		var p := track_center(s) + track_right(s) * lat
-		p.y += _terrain_height_offset(s, lat) - 0.24
-		if _is_near_any_road(p, 6.7) or _is_near_cam(p, 2.4): continue
-		var sc := rng.randf_range(0.92, 2.15)
-		frn.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.85, 1.22), sc)), p))
+		p.y += _terrain_height_offset(s, lat) - 0.04
+		if _is_near_any_road(p, 5.10) or _is_near_cam(p, 1.9): continue
+		var sc := rng.randf_range(0.82, 1.85)
+		scr.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * 0.85, sc)), p))
 
-	for i in range(n_shrubs):
+	# Lush interlocking multi-species ferns (Sword, Lady, Deer + CC0 Polyhaven!) rooted solidly on embankments!
+	for i in range(n_ferns_each * 4):
 		var s := rng.randf_range(0.0, total_len)
-		var is_left := rng.randf() < 0.70
-		var lat := rng.randf_range(-20.0, -7.6) if is_left else rng.randf_range(7.1, 15.5)
+		var is_left := rng.randf() < 0.78
+		var lat := rng.randf_range(-16.2, -6.95) if is_left else rng.randf_range(6.45, 11.8)
 		var p := track_center(s) + track_right(s) * lat
-		p.y += _terrain_height_offset(s, lat) - 0.28
-		if _is_near_any_road(p, 6.8) or _is_near_cam(p, 2.6): continue
-		var sc := rng.randf_range(0.85, 1.95)
-		shr.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * sc), p))
+		p.y += _terrain_height_offset(s, lat) - 0.14
+		if _is_near_any_road(p, 6.20) or _is_near_cam(p, 2.0): continue
+		var sc := rng.randf_range(1.12, 2.22)
+		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.88, 1.26), sc)), p)
+		var sp := i % 4
+		if sp == 0: fs.append(xf)
+		elif sp == 1: fl.append(xf)
+		elif sp == 2: fd.append(xf)
+		else:
+			p.y -= 0.16; xf.origin = p
+			pf.append(xf)
 
-	for i in range(n_grass):
+	# Evergreen Salal + Polyhaven Woodland Shrubs anchoring bank slopes & boulder toes
+	for i in range(n_shrubs_each * 2):
 		var s := rng.randf_range(0.0, total_len)
-		var is_left := rng.randf() < 0.54
-		var lat := rng.randf_range(-13.5, -7.1) if is_left else rng.randf_range(6.9, 11.2)
+		var is_left := rng.randf() < 0.78
+		var lat := rng.randf_range(-18.0, -6.8) if is_left else rng.randf_range(6.95, 13.8)
 		var p := track_center(s) + track_right(s) * lat
-		p.y += _terrain_height_offset(s, lat) - 0.20
-		if _is_near_any_road(p, 6.7) or _is_near_cam(p, 2.5): continue
-		var sc := rng.randf_range(0.95, 2.25)
-		grs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * sc), p))
+		p.y += _terrain_height_offset(s, lat) - 0.10
+		if _is_near_any_road(p, 6.45) or _is_near_cam(p, 2.2): continue
+		var sc := rng.randf_range(1.22, 2.35)
+		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * sc), p)
+		if i % 2 == 0: ss.append(xf)
+		else:
+			p.y -= 0.16; xf.origin = p
+			ps.append(xf)
+
+	# Dense lush dual-species 3D grass (emerald alpine fescue + golden mountain sedge & yarrow flowers!)
+	for i in range(n_grass_each * 2):
+		var s := rng.randf_range(0.0, total_len)
+		var is_left := rng.randf() < 0.74
+		var lat := rng.randf_range(-15.0, -5.22) if is_left else rng.randf_range(5.42, 11.2)
+		var p := track_center(s) + track_right(s) * lat
+		p.y += _terrain_height_offset(s, lat) - 0.05
+		if _is_near_any_road(p, 5.15) or _is_near_cam(p, 1.9): continue
+		var sc := rng.randf_range(1.05, 1.96) if is_left else rng.randf_range(0.62, 1.10)
+		var sy := sc * (rng.randf_range(0.88, 1.32) if is_left else rng.randf_range(0.62, 0.86))
+		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc * rng.randf_range(0.95, 1.28), sy, sc)), p)
+		if i % 2 == 0: gf.append(xf)
+		else: gs.append(xf)
 
 	var rock_mat := StandardMaterial3D.new()
-	rock_mat.albedo_color = Color(0.32, 0.35, 0.33)
+	rock_mat.albedo_color = Color(0.46, 0.48, 0.44)
 	rock_mat.albedo_texture = load(_tex_path("res://assets/textures_v10/mossy_rock_diffuse.jpg", "res://assets/textures_mobile/mossy_rock_diffuse.jpg"))
 	rock_mat.normal_enabled = true
 	rock_mat.normal_texture = load(_tex_path("res://assets/textures_v10/mossy_rock_nor_gl.jpg", "res://assets/textures_mobile/mossy_rock_nor_gl.jpg"))
-	rock_mat.normal_scale = 1.45; rock_mat.roughness = 0.66; rock_mat.uv1_scale = Vector3(2.0, 2.0, 2.0)
+	rock_mat.normal_scale = 1.85; rock_mat.roughness = 0.78; rock_mat.uv1_scale = Vector3(1.5, 1.5, 1.5)
 
-	_spawn_mm(fir_a, tr_a, null, true, "FirA", {"Trunk": bark_mat, "Foliage": bough_a})
-	_spawn_mm(fir_b, tr_b, null, true, "FirB", {"Trunk": bark_mat, "Foliage": bough_b})
-	_spawn_mm(fir_c, tr_c, null, true, "FirC", {"Trunk": bark_mat, "Foliage": bough_c})
-	_spawn_mm(b1m, b1, rock_mat, true, "Boulder1")
-	_spawn_mm(b2m, b2, rock_mat, true, "Boulder2")
-	_spawn_mm(b3m, b3, rock_mat, true, "Boulder3")
-	_spawn_mm(ferns, frn, fern_mat, false, "Ferns")
-	_spawn_mm(shrubs, shr, shrub_mat, false, "Shrubs")
-	_spawn_mm(grasses, grs, grass_mat, false, "Grass")
+	var ug_vis := 340.0 if mobile_4gb_mode else 380.0
+	print("V17_FLORA_COUNTS: trees=", tr_a.size()+tr_b.size()+tr_c.size(), " rocks=", b1.size()+b2.size()+b3.size(), " scree=", scr.size(), " ferns=", fs.size()+fl.size()+fd.size()+pf.size(), " shrubs=", ss.size()+ps.size(), " grass=", gf.size()+gs.size())
+	_spawn_mm(fir_a, tr_a, null, true, "FirV17_A", {"Trunk": bark_mat, "Foliage": bough_a})
+	_spawn_mm(fir_b, tr_b, null, true, "FirV17_B", {"Trunk": bark_mat, "Foliage": bough_b})
+	_spawn_mm(fir_c, tr_c, null, true, "FirV17_C", {"Trunk": bark_mat, "Foliage": bough_c})
+	_spawn_mm(b1m, b1, rock_mat, true, "RockV17_A")
+	_spawn_mm(b2m, b2, rock_mat, true, "RockV17_B")
+	_spawn_mm(b3m, b3, rock_mat, true, "RockV17_C")
+	_spawn_mm(scree_m, scr, rock_mat, false, "ScreeV17", {}, ug_vis)
+	_spawn_mm(f_sword_m, fs, f_sword_mat, false, "FernSwordV17", {}, ug_vis)
+	_spawn_mm(f_lady_m, fl, f_lady_mat, false, "FernLadyV17", {}, ug_vis)
+	_spawn_mm(f_deer_m, fd, f_deer_mat, false, "FernDeerV17", {}, ug_vis)
+	_spawn_mm(s_salal_m, ss, s_salal_mat, false, "ShrubSalalV17", {}, ug_vis + 40.0)
+	_spawn_mm(ph_ferns_m, pf, ph_fern_mat, false, "FernPH", {}, ug_vis)
+	_spawn_mm(ph_shrubs_m, ps, ph_shrub_mat, false, "ShrubPH", {}, ug_vis + 40.0)
+	_spawn_mm(g_fescue_m, gf, g_fescue_mat, false, "GrassFescueV17", {}, ug_vis - 20.0)
+	_spawn_mm(g_sedge_m, gs, g_sedge_mat, false, "GrassSedgeV17", {}, ug_vis - 20.0)
 
 
 func _build_rain_streaks() -> void:

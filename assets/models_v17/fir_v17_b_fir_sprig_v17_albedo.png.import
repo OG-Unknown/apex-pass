@@ -1,0 +1,37 @@
+[remap]
+
+importer="texture"
+type="CompressedTexture2D"
+uid="uid://bmwlm3jwjiyyy"
+path="res://.godot/imported/fir_v17_b_fir_sprig_v17_albedo.png-7eaa4ce1b642b0e0571929b8cbc6c212.ctex"
+metadata={
+"vram_texture": false
+}
+generator_parameters={
+"md5": "a22bd143c2e15c75e0c03132922f6427"
+}
+
+[deps]
+
+source_file="res://assets/models_v17/fir_v17_b_fir_sprig_v17_albedo.png"
+dest_files=["res://.godot/imported/fir_v17_b_fir_sprig_v17_albedo.png-7eaa4ce1b642b0e0571929b8cbc6c212.ctex"]
+
+[params]
+
+compress/mode=0
+compress/high_quality=false
+compress/lossy_quality=0.7
+compress/hdr_compression=1
+compress/normal_map=0
+compress/channel_pack=0
+mipmaps/generate=true
+mipmaps/limit=-1
+roughness/mode=0
+roughness/src_normal=""
+process/fix_alpha_border=true
+process/premult_alpha=false
+process/normal_map_invert_y=false
+process/hdr_as_srgb=false
+process/hdr_clamp_exposure=false
+process/size_limit=0
+detect_3d/compress_to=1
