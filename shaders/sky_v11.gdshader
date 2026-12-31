@@ -21,9 +21,12 @@ void sky() {
 	float sd = max(dot(d, normalize(sun_dir)), 0.0);
 	col += vec3(1.0, 0.74, 0.42) * (pow(sd, 16.0) * 0.35 + pow(sd, 220.0) * 5.0);
 
-	// Soft cool mist tint right on distant horizon line
-	float horiz = exp(-abs(d.y) * 18.0);
-	col = mix(col, col * vec3(1.04, 0.98, 0.94) + vec3(0.06, 0.07, 0.09), horiz * 0.22);
+	// Soft cool-golden mist tint right on distant horizon line + fill dark lower sky void!
+	float horiz = exp(-abs(d.y) * 11.0);
+	vec3 mist_h = mix(vec3(0.16, 0.22, 0.30), vec3(0.60, 0.46, 0.32), pow(sd, 2.0) * 0.72);
+	col = mix(col, mist_h, horiz * 0.56);
+	float below = smoothstep(0.08, -0.08, d.y);
+	col = mix(col, mist_h * 0.85, below * 0.88);
 
 	COLOR = col;
 }

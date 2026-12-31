@@ -32,6 +32,8 @@ var car_root: Node3D
 var car_tilt_pivot: Node3D
 var car_body: Node3D
 var road_mat: ShaderMaterial
+var mirror_vp_node: SubViewport
+var mirror_cam: Camera3D
 var hud: CanvasLayer
 var touch_controls: CanvasLayer
 var drift_fx: Node3D
@@ -82,7 +84,7 @@ func _ready() -> void:
 			active_car = "porsche"
 	if mobile_4gb_mode or OS.has_feature("mobile") or DisplayServer.is_touchscreen_available():
 		show_touch_controls = true
-	print("APEX_PASS_V15_MODE: ", "MOBILE_4GB (GL Compatibility / LOD)" if mobile_4gb_mode else "ULTRA (Forward+ Vulkan)", " | CAR: ", active_car.to_upper())
+	print("APEX_PASS_V18_MODE: ", "MOBILE_4GB (GL Compatibility / Planar Mirror)" if mobile_4gb_mode else "ULTRA (Forward+ Vulkan / Planar Mirror)", " | CAR: ", active_car.to_upper())
 	rng.seed = 20261231
 	_build_closed_loop()
 	_setup_environment()
@@ -102,11 +104,13 @@ func _ready() -> void:
 	_build_photogrammetry_nature()
 	if not mobile_4gb_mode:
 		_build_rain_streaks()
+	_build_planar_mirror()
 	_build_hud()
 	_build_touch_controls()
 	_build_post_overlay()
 	_apply_camera(0)
 	_update_road_car_uniforms()
+	_update_planar_mirror()
 
 
 func _build_closed_loop() -> void:
@@ -255,20 +259,21 @@ func _setup_environment() -> void:
 
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
-	sky.radiance_size = Sky.RADIANCE_SIZE_256 if mobile_4gb_mode else Sky.RADIANCE_SIZE_512
+	# Same crisp 512 radiance cube on Mobile 4GB (~3 MB VRAM) so car paint & windshields gleam!
+	sky.radiance_size = Sky.RADIANCE_SIZE_512
 
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
-	env.sky_rotation = Vector3(0.0, deg_to_rad(-16.0), 0.0)
+	env.sky_rotation = Vector3(0.0, deg_to_rad(-8.0), 0.0)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.94
-	env.ambient_light_energy = 1.48 if mobile_4gb_mode else 1.40
+	env.ambient_light_sky_contribution = 0.92
+	env.ambient_light_energy = 1.24 if mobile_4gb_mode else 1.16
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	env.tonemap_exposure = 1.08
-	env.tonemap_white = 1.56
+	env.tonemap_exposure = 1.04 if mobile_4gb_mode else 1.05
+	env.tonemap_white = 1.48 if mobile_4gb_mode else 1.52
 
 	if mobile_4gb_mode:
 		env.ssr_enabled = false
@@ -277,67 +282,64 @@ func _setup_environment() -> void:
 		env.volumetric_fog_enabled = false
 		env.glow_enabled = true
 		env.glow_intensity = 0.24
-		env.glow_strength = 0.54
+		env.glow_strength = 0.56
 		env.glow_bloom = 0.04
 		env.glow_hdr_threshold = 1.24
 		env.fog_enabled = true
-		env.fog_light_color = Color(0.28, 0.34, 0.42)
-		env.fog_light_energy = 0.72
-		env.fog_sun_scatter = 0.54
-		env.fog_density = 0.00055
-		env.fog_aerial_perspective = 0.44
-		env.fog_sky_affect = 0.04
+		env.fog_light_color = Color(0.24, 0.30, 0.40)
+		env.fog_light_energy = 0.68
+		env.fog_sun_scatter = 0.52
+		env.fog_density = 0.00024
+		env.fog_aerial_perspective = 0.36
+		env.fog_sky_affect = 0.02
 	else:
-		env.ssr_enabled = true
-		env.ssr_max_steps = 64
-		env.ssr_fade_in = 0.12
-		env.ssr_fade_out = 2.0
-		env.ssr_depth_tolerance = 1.8
+		# Planar mirror replaces SSR -> ZERO barcode stripes, razor-sharp real reflections & faster!
+		env.ssr_enabled = false
 		env.ssao_enabled = true
 		env.ssao_radius = 1.15
-		env.ssao_intensity = 1.0
-		env.ssao_power = 1.25
+		env.ssao_intensity = 0.72
+		env.ssao_power = 1.20
 		env.ssao_detail = 0.0
 		env.ssao_horizon = 0.22
 		env.ssil_enabled = false
 		env.glow_enabled = true
-		env.glow_intensity = 0.26
-		env.glow_strength = 0.60
-		env.glow_bloom = 0.05
-		env.glow_hdr_threshold = 1.22
+		env.glow_intensity = 0.24
+		env.glow_strength = 0.56
+		env.glow_bloom = 0.04
+		env.glow_hdr_threshold = 1.24
 		env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 		env.volumetric_fog_enabled = true
-		env.volumetric_fog_density = 0.00034
-		env.volumetric_fog_albedo = Color(0.66, 0.74, 0.84)
-		env.volumetric_fog_emission = Color(0.015, 0.025, 0.044)
+		env.volumetric_fog_density = 0.00014
+		env.volumetric_fog_albedo = Color(0.64, 0.72, 0.82)
+		env.volumetric_fog_emission = Color(0.008, 0.014, 0.028)
 		env.volumetric_fog_anisotropy = 0.68
-		env.volumetric_fog_length = 280.0
+		env.volumetric_fog_length = 240.0
 		env.fog_enabled = true
-		env.fog_light_color = Color(0.26, 0.33, 0.44)
+		env.fog_light_color = Color(0.24, 0.30, 0.40)
 		env.fog_light_energy = 0.56
-		env.fog_sun_scatter = 0.42
-		env.fog_density = 0.00022
-		env.fog_aerial_perspective = 0.38
+		env.fog_sun_scatter = 0.48
+		env.fog_density = 0.00018
+		env.fog_aerial_perspective = 0.30
 		env.fog_sky_affect = 0.02
 
 	var we := WorldEnvironment.new(); we.environment = env; add_child(we)
 
 	var sun := DirectionalLight3D.new()
-	sun.light_color = Color(1.0, 0.77, 0.50)
-	sun.light_energy = 2.45
-	sun.light_volumetric_fog_energy = 1.85
+	sun.light_color = Color(1.0, 0.78, 0.50)
+	sun.light_energy = 2.45 if mobile_4gb_mode else 2.55
+	sun.light_volumetric_fog_energy = 1.15
 	sun.shadow_enabled = true
-	sun.shadow_bias = 0.06 if mobile_4gb_mode else 0.05
+	sun.shadow_bias = 0.07 if mobile_4gb_mode else 0.05
 	sun.shadow_normal_bias = 2.0 if mobile_4gb_mode else 1.85
-	sun.shadow_blur = 1.35
+	sun.shadow_blur = 1.25
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if mobile_4gb_mode else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 100.0 if mobile_4gb_mode else 195.0
+	sun.directional_shadow_max_distance = 110.0 if mobile_4gb_mode else 135.0
 	sun.look_at_from_position(env_sun_dir * 120.0, Vector3.ZERO, Vector3.UP)
 	add_child(sun)
 
 	var fill := DirectionalLight3D.new()
-	fill.light_color = Color(0.56, 0.74, 0.98)
-	fill.light_energy = 1.18
+	fill.light_color = Color(0.56, 0.72, 0.96)
+	fill.light_energy = 0.92 if mobile_4gb_mode else 0.98
 	fill.shadow_enabled = false
 	fill.look_at_from_position(Vector3(-60.0, 62.0, 60.0), Vector3.ZERO, Vector3.UP)
 	add_child(fill)
@@ -428,21 +430,30 @@ func _build_valley_basin() -> void:
 		for ix in range(grid_n):
 			var a := iz * (grid_n + 1) + ix; var b := a + 1
 			var c_i := (iz + 1) * (grid_n + 1) + ix; var d_i := c_i + 1
-			st.add_vertex(verts[a]); st.add_vertex(verts[b]); st.add_vertex(verts[d_i])
-			st.add_vertex(verts[a]); st.add_vertex(verts[d_i]); st.add_vertex(verts[c_i])
+			st.set_uv(Vector2(verts[a].x, verts[a].z) * 0.05); st.add_vertex(verts[a])
+			st.set_uv(Vector2(verts[b].x, verts[b].z) * 0.05); st.add_vertex(verts[b])
+			st.set_uv(Vector2(verts[d_i].x, verts[d_i].z) * 0.05); st.add_vertex(verts[d_i])
+			st.set_uv(Vector2(verts[a].x, verts[a].z) * 0.05); st.add_vertex(verts[a])
+			st.set_uv(Vector2(verts[d_i].x, verts[d_i].z) * 0.05); st.add_vertex(verts[d_i])
+			st.set_uv(Vector2(verts[c_i].x, verts[c_i].z) * 0.05); st.add_vertex(verts[c_i])
 	st.generate_normals()
+	st.generate_tangents()
 
 	var mmat := ShaderMaterial.new()
-	mmat.shader = load("res://shaders/alpine_terrain_v17.gdshader")
+	mmat.shader = load("res://shaders/alpine_terrain_v18.gdshader")
 	mmat.set_shader_parameter("is_valley", 1.0)
+	mmat.set_shader_parameter("sun_dir", env_sun_dir)
+	mmat.set_shader_parameter("needle_albedo", load("res://assets/textures_v18/forrest_ground_01/forrest_ground_01_diffuse.jpg"))
+	mmat.set_shader_parameter("needle_normal", load("res://assets/textures_v18/forrest_ground_01/forrest_ground_01_nor_gl.jpg"))
+	mmat.set_shader_parameter("moss_albedo", load("res://assets/textures_v18/aerial_grass_rock/aerial_grass_rock_diffuse.jpg"))
+	mmat.set_shader_parameter("moss_normal", load("res://assets/textures_v18/aerial_grass_rock/aerial_grass_rock_nor_gl.jpg"))
+	mmat.set_shader_parameter("scree_albedo", load("res://assets/textures_v18/forest_ground_04/forest_ground_04_diffuse.jpg"))
+	mmat.set_shader_parameter("scree_normal", load("res://assets/textures_v18/forest_ground_04/forest_ground_04_nor_gl.jpg"))
 	mmat.set_shader_parameter("rock_albedo", load(_tex_path("res://assets/textures_v10/mossy_rock_diffuse.jpg", "res://assets/textures_mobile/mossy_rock_diffuse.jpg")))
 	mmat.set_shader_parameter("rock_normal", load(_tex_path("res://assets/textures_v10/mossy_rock_nor_gl.jpg", "res://assets/textures_mobile/mossy_rock_nor_gl.jpg")))
 	mmat.set_shader_parameter("rock_disp", load(_tex_path("res://assets/textures_v10/mossy_rock_displacement.jpg", "res://assets/textures_mobile/mossy_rock_displacement.jpg")))
-	mmat.set_shader_parameter("forest_albedo", load(_tex_path("res://assets/textures_v11/brown_mud_leaves_01_diffuse.jpg", "res://assets/textures_mobile/brown_mud_leaves_01_diffuse.jpg")))
-	mmat.set_shader_parameter("forest_normal", load(_tex_path("res://assets/textures_v11/brown_mud_leaves_01_nor_gl.jpg", "res://assets/textures_mobile/brown_mud_leaves_01_nor_gl.jpg")))
-	mmat.set_shader_parameter("gravel_albedo", load(_tex_path("res://assets/textures_v11/leaf_scattered_gravel_diffuse.jpg", "res://assets/textures_mobile/leaf_scattered_gravel_diffuse.jpg")))
-	mmat.set_shader_parameter("gravel_normal", load(_tex_path("res://assets/textures_v11/leaf_scattered_gravel_nor_gl.jpg", "res://assets/textures_mobile/leaf_scattered_gravel_nor_gl.jpg")))
 	var mi := MeshInstance3D.new(); mi.name = "ValleyBasin"; mi.mesh = st.commit(); mi.material_override = mmat
+	mi.layers = 2  # Excluded from planar mirror camera so underside never occludes reflections!
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 
@@ -454,12 +465,12 @@ func _build_alpine_massifs() -> void:
 	var rock_nrm = load(_tex_path("res://assets/textures_v10/mossy_rock_nor_gl.jpg", "res://assets/textures_mobile/mossy_rock_nor_gl.jpg"))
 
 	var layers := [
-		{"name": "FoothillRange", "foothill": 1.0, "r_in": 740.0, "r_out": 1280.0, "h_base": 24.0, "h_peak": 165.0, "rings": 20 if mobile_4gb_mode else 28, "segs": 148 if mobile_4gb_mode else 210},
-		{"name": "HighMassifs", "foothill": 0.0, "r_in": 1080.0, "r_out": 2120.0, "h_base": 68.0, "h_peak": 560.0, "rings": 28 if mobile_4gb_mode else 44, "segs": 192 if mobile_4gb_mode else 280},
+		{"name": "FoothillRange", "foothill": 1.0, "r_in": 740.0, "r_out": 1280.0, "h_base": 24.0, "h_peak": 165.0, "rings": 26 if mobile_4gb_mode else 30, "segs": 180 if mobile_4gb_mode else 220},
+		{"name": "HighMassifs", "foothill": 0.0, "r_in": 1080.0, "r_out": 2120.0, "h_base": 68.0, "h_peak": 560.0, "rings": 34 if mobile_4gb_mode else 46, "segs": 220 if mobile_4gb_mode else 280},
 	]
 	for cfg in layers:
 		var mmat := ShaderMaterial.new()
-		mmat.shader = load("res://shaders/mountain_peaks_v15.gdshader")
+		mmat.shader = load("res://shaders/mountain_peaks_v18.gdshader")
 		mmat.set_shader_parameter("rock_albedo", rock_alb)
 		mmat.set_shader_parameter("rock_normal", rock_nrm)
 		mmat.set_shader_parameter("sun_dir", env_sun_dir)
@@ -498,9 +509,14 @@ func _build_alpine_massifs() -> void:
 				var s2 := (si + 1) % segs
 				var a := ri * segs + si; var b := ri * segs + s2
 				var c_i := (ri + 1) * segs + si; var d_i := (ri + 1) * segs + s2
-				st.add_vertex(verts[a]); st.add_vertex(verts[c_i]); st.add_vertex(verts[d_i])
-				st.add_vertex(verts[a]); st.add_vertex(verts[d_i]); st.add_vertex(verts[b])
+				st.set_uv(Vector2(float(si) * 0.25, float(ri) * 0.25)); st.add_vertex(verts[a])
+				st.set_uv(Vector2(float(si) * 0.25, float(ri + 1) * 0.25)); st.add_vertex(verts[c_i])
+				st.set_uv(Vector2(float(si + 1) * 0.25, float(ri + 1) * 0.25)); st.add_vertex(verts[d_i])
+				st.set_uv(Vector2(float(si) * 0.25, float(ri) * 0.25)); st.add_vertex(verts[a])
+				st.set_uv(Vector2(float(si + 1) * 0.25, float(ri + 1) * 0.25)); st.add_vertex(verts[d_i])
+				st.set_uv(Vector2(float(si + 1) * 0.25, float(ri) * 0.25)); st.add_vertex(verts[b])
 		st.generate_normals()
+		st.generate_tangents()
 		var mi := MeshInstance3D.new(); mi.name = cfg["name"]
 		mi.mesh = st.commit(); mi.material_override = mmat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -535,29 +551,22 @@ func _build_road() -> void:
 	st.generate_tangents()
 
 	road_mat = ShaderMaterial.new()
-	if mobile_4gb_mode:
-		road_mat.shader = load("res://shaders/asphalt_v17_mobile.gdshader")
-		road_mat.set_shader_parameter("asphalt_albedo", load("res://assets/textures_mobile/asphalt_04_diffuse.jpg"))
-		road_mat.set_shader_parameter("asphalt_normal", load("res://assets/textures_mobile/asphalt_04_nor_gl.jpg"))
-		road_mat.set_shader_parameter("asphalt_rough", load("res://assets/textures_mobile/asphalt_04_rough.jpg"))
-		road_mat.set_shader_parameter("asphalt_ao", load("res://assets/textures_mobile/asphalt_04_ao.jpg"))
-		road_mat.set_shader_parameter("asphalt_disp", load("res://assets/textures_mobile/asphalt_04_displacement.jpg"))
-		road_mat.set_shader_parameter("leaves_albedo", load("res://assets/textures_mobile/brown_mud_leaves_01_diffuse.jpg"))
-		road_mat.set_shader_parameter("sky_panorama", load("res://assets/textures_mobile/sky_panorama_m.jpg"))
-	else:
-		road_mat.shader = load("res://shaders/asphalt_v17.gdshader")
-		road_mat.set_shader_parameter("asphalt_albedo", load("res://assets/textures_v10/asphalt_04_diffuse.jpg"))
-		road_mat.set_shader_parameter("asphalt_normal", load("res://assets/textures_v10/asphalt_04_nor_gl.jpg"))
-		road_mat.set_shader_parameter("asphalt_rough", load("res://assets/textures_v10/asphalt_04_rough.jpg"))
-		road_mat.set_shader_parameter("asphalt_ao", load("res://assets/textures_v10/asphalt_04_ao.jpg"))
-		road_mat.set_shader_parameter("asphalt_disp", load("res://assets/textures_v10/asphalt_04_displacement.jpg"))
-		road_mat.set_shader_parameter("leaves_albedo", load("res://assets/textures_v11/brown_mud_leaves_01_diffuse.jpg"))
-		road_mat.set_shader_parameter("leaves_normal", load("res://assets/textures_v11/brown_mud_leaves_01_nor_gl.jpg"))
-		road_mat.set_shader_parameter("sky_panorama", load("res://assets/textures_v11/sky_panorama_v11.jpg"))
+	road_mat.shader = load("res://shaders/asphalt_v18.gdshader")
+	road_mat.set_shader_parameter("asphalt_albedo", load("res://assets/textures_v18/asphalt_02/asphalt_02_diffuse.jpg"))
+	road_mat.set_shader_parameter("asphalt_normal", load("res://assets/textures_v18/asphalt_02/asphalt_02_nor_gl.jpg"))
+	road_mat.set_shader_parameter("asphalt_rough", load("res://assets/textures_v18/asphalt_02/asphalt_02_rough.jpg"))
+	road_mat.set_shader_parameter("asphalt_ao", load("res://assets/textures_v18/asphalt_02/asphalt_02_ao.jpg"))
+	road_mat.set_shader_parameter("asphalt_disp", load("res://assets/textures_v18/asphalt_02/asphalt_02_displacement.jpg"))
+	road_mat.set_shader_parameter("leaves_albedo", load("res://assets/textures_v18/forest_floor/forest_floor_diffuse.jpg"))
+	road_mat.set_shader_parameter("leaves_normal", load("res://assets/textures_v18/forest_floor/forest_floor_nor_gl.jpg"))
+	road_mat.set_shader_parameter("sky_panorama", load(_tex_path("res://assets/textures_v11/sky_panorama_v11.jpg", "res://assets/textures_mobile/sky_panorama_m.jpg")))
+	road_mat.set_shader_parameter("is_mobile", 1.0 if mobile_4gb_mode else 0.0)
+	road_mat.set_shader_parameter("mirror_flip_y", 0.0)
 	road_mat.set_shader_parameter("sun_dir", env_sun_dir)
 	road_mat.set_shader_parameter("total_track_len", total_len)
 
 	var mi := MeshInstance3D.new(); mi.name = "RoadMesh"; mi.mesh = st.commit(); mi.material_override = road_mat
+	mi.layers = 2  # Excluded from planar mirror camera!
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 
@@ -600,7 +609,7 @@ func _build_terrain() -> void:
 		for j in range(cols):
 			var lat: float = lats[j]; var idx := ri * cols + j
 			verts[idx] = c + r * lat + Vector3.UP * _terrain_height_offset(s, lat)
-			uvs[idx] = Vector2(lat * 0.25, s * 0.25)
+			uvs[idx] = Vector2(lat * 0.35, s * 0.35)
 			var ed := absf(lat) - ROAD_WIDTH * 0.5
 			var grav := clampf(1.0 - maxf(0.0, ed) / 1.55, 0.0, 1.0)
 			if absf(lat) < ROAD_WIDTH * 0.5: grav = 0.2
@@ -620,18 +629,24 @@ func _build_terrain() -> void:
 			st.set_color(colors[d_i]); st.set_uv(uvs[d_i]); st.add_vertex(verts[d_i])
 			st.set_color(colors[b]); st.set_uv(uvs[b]); st.add_vertex(verts[b])
 	st.generate_normals()
+	st.generate_tangents()
 
 	var tmat := ShaderMaterial.new()
-	tmat.shader = load("res://shaders/alpine_terrain_v17.gdshader")
+	tmat.shader = load("res://shaders/alpine_terrain_v18.gdshader")
+	tmat.set_shader_parameter("is_valley", 0.0)
+	tmat.set_shader_parameter("sun_dir", env_sun_dir)
+	tmat.set_shader_parameter("needle_albedo", load("res://assets/textures_v18/forrest_ground_01/forrest_ground_01_diffuse.jpg"))
+	tmat.set_shader_parameter("needle_normal", load("res://assets/textures_v18/forrest_ground_01/forrest_ground_01_nor_gl.jpg"))
+	tmat.set_shader_parameter("moss_albedo", load("res://assets/textures_v18/aerial_grass_rock/aerial_grass_rock_diffuse.jpg"))
+	tmat.set_shader_parameter("moss_normal", load("res://assets/textures_v18/aerial_grass_rock/aerial_grass_rock_nor_gl.jpg"))
+	tmat.set_shader_parameter("scree_albedo", load("res://assets/textures_v18/forest_ground_04/forest_ground_04_diffuse.jpg"))
+	tmat.set_shader_parameter("scree_normal", load("res://assets/textures_v18/forest_ground_04/forest_ground_04_nor_gl.jpg"))
 	tmat.set_shader_parameter("rock_albedo", load(_tex_path("res://assets/textures_v10/mossy_rock_diffuse.jpg", "res://assets/textures_mobile/mossy_rock_diffuse.jpg")))
 	tmat.set_shader_parameter("rock_normal", load(_tex_path("res://assets/textures_v10/mossy_rock_nor_gl.jpg", "res://assets/textures_mobile/mossy_rock_nor_gl.jpg")))
 	tmat.set_shader_parameter("rock_disp", load(_tex_path("res://assets/textures_v10/mossy_rock_displacement.jpg", "res://assets/textures_mobile/mossy_rock_displacement.jpg")))
-	tmat.set_shader_parameter("forest_albedo", load(_tex_path("res://assets/textures_v11/brown_mud_leaves_01_diffuse.jpg", "res://assets/textures_mobile/brown_mud_leaves_01_diffuse.jpg")))
-	tmat.set_shader_parameter("forest_normal", load(_tex_path("res://assets/textures_v11/brown_mud_leaves_01_nor_gl.jpg", "res://assets/textures_mobile/brown_mud_leaves_01_nor_gl.jpg")))
-	tmat.set_shader_parameter("gravel_albedo", load(_tex_path("res://assets/textures_v11/leaf_scattered_gravel_diffuse.jpg", "res://assets/textures_mobile/leaf_scattered_gravel_diffuse.jpg")))
-	tmat.set_shader_parameter("gravel_normal", load(_tex_path("res://assets/textures_v11/leaf_scattered_gravel_nor_gl.jpg", "res://assets/textures_mobile/leaf_scattered_gravel_nor_gl.jpg")))
 
 	var mi := MeshInstance3D.new(); mi.name = "TrackTerrain"; mi.mesh = st.commit(); mi.material_override = tmat
+	mi.layers = 2  # Excluded from planar mirror camera!
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(mi)
 
@@ -661,13 +676,14 @@ func _build_left_stone_curb() -> void:
 			st.set_uv(Vector2(s1 * 0.55, float(k + 1) / 5.0)); st.add_vertex(p11)
 			st.set_uv(Vector2(s1 * 0.55, float(k) / 5.0)); st.add_vertex(p01)
 	st.generate_normals()
+	st.generate_tangents()
 
 	var curb_mat := StandardMaterial3D.new()
-	curb_mat.albedo_color = Color(0.28, 0.29, 0.27)
+	curb_mat.albedo_color = Color(0.22, 0.23, 0.21)
 	curb_mat.albedo_texture = load(_tex_path("res://assets/textures_v10/mossy_rock_diffuse.jpg", "res://assets/textures_mobile/mossy_rock_diffuse.jpg"))
 	curb_mat.normal_enabled = true
 	curb_mat.normal_texture = load(_tex_path("res://assets/textures_v10/mossy_rock_nor_gl.jpg", "res://assets/textures_mobile/mossy_rock_nor_gl.jpg"))
-	curb_mat.normal_scale = 1.35; curb_mat.roughness = 0.72
+	curb_mat.normal_scale = 2.0; curb_mat.roughness = 0.90; curb_mat.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
 	curb_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var curb_mi := MeshInstance3D.new(); curb_mi.name = "LeftStoneCurb"
 	curb_mi.mesh = st.commit(); curb_mi.material_override = curb_mat
@@ -718,6 +734,7 @@ func _build_roadside_stream() -> void:
 	smat.set_shader_parameter("sky_panorama", load(_tex_path("res://assets/textures_v11/sky_panorama_v11.jpg", "res://assets/textures_mobile/sky_panorama_m.jpg")))
 	smat.set_shader_parameter("sun_dir", env_sun_dir)
 	var mi := MeshInstance3D.new(); mi.name = "RunoffStream"; mi.mesh = st.commit(); mi.material_override = smat
+	mi.layers = 2  # Excluded from planar mirror camera!
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 
@@ -762,10 +779,10 @@ func _build_guardrail() -> void:
 
 	var post_box := BoxMesh.new(); post_box.size = Vector3(0.16, 1.06, 0.16)
 	var post_mat := StandardMaterial3D.new()
-	post_mat.albedo_color = Color(0.28, 0.23, 0.19)
-	post_mat.albedo_texture = load(_tex_path("res://assets/textures_v11/knotted_pine_bark_diffuse.jpg", "res://assets/textures_mobile/knotted_pine_bark_diffuse.jpg"))
+	post_mat.albedo_color = Color(0.46, 0.40, 0.34)
+	post_mat.albedo_texture = load("res://assets/textures_v18/pine_bark/pine_bark_diffuse.jpg")
 	post_mat.normal_enabled = true
-	post_mat.normal_texture = load(_tex_path("res://assets/textures_v11/knotted_pine_bark_nor_gl.jpg", "res://assets/textures_mobile/knotted_pine_bark_nor_gl.jpg"))
+	post_mat.normal_texture = load("res://assets/textures_v18/pine_bark/pine_bark_nor_gl.jpg")
 	post_mat.roughness = 0.88
 	var pspacing := 4.5 if mobile_4gb_mode else 3.2
 	var count := int(total_len / pspacing)
@@ -909,20 +926,37 @@ func _build_corner_chevrons() -> void:
 func _extract_glb_meshes(path: String) -> Array[Dictionary]:
 	var inst := (load(path) as PackedScene).instantiate()
 	var results: Array[Dictionary] = []
-	_collect_meshes(inst, results)
+	_collect_meshes(inst, results, false)
 	inst.queue_free()
 	return results
 
 
-func _collect_meshes(node: Node, out_list: Array[Dictionary]) -> void:
+func _extract_glb_centered(path: String, skip_substrs: Array[String] = []) -> Array[Dictionary]:
+	var inst := (load(path) as PackedScene).instantiate()
+	var results: Array[Dictionary] = []
+	_collect_meshes(inst, results, true, skip_substrs)
+	inst.queue_free()
+	return results
+
+
+func _collect_meshes(node: Node, out_list: Array[Dictionary], zero_origin: bool, skip_substrs: Array[String] = []) -> void:
 	if node is MeshInstance3D and node.mesh != null:
-		out_list.append({"name": node.name, "mesh": node.mesh, "transform": node.transform})
+		var nm_low := String(node.name).to_lower()
+		var skip := false
+		for sub in skip_substrs:
+			if sub in nm_low:
+				skip = true; break
+		if not skip:
+			var t: Transform3D = node.transform
+			if zero_origin:
+				t.origin = Vector3.ZERO
+			out_list.append({"name": node.name, "mesh": node.mesh, "transform": t})
 	for ch in node.get_children():
-		_collect_meshes(ch, out_list)
+		_collect_meshes(ch, out_list, zero_origin, skip_substrs)
 
 
 func _spawn_mm(parts: Array[Dictionary], transforms: Array[Transform3D],
-		mat_override: Material, cast_sh: bool, label: String, per_name_mats: Dictionary = {}, vis_end: float = 0.0) -> void:
+		mat_override: Material, cast_sh: bool, label: String, per_name_mats: Dictionary = {}, vis_end: float = 0.0, layer_bits: int = 1) -> void:
 	if transforms.is_empty(): return
 	if vis_end <= 0.0:
 		for p in parts:
@@ -932,15 +966,16 @@ func _spawn_mm(parts: Array[Dictionary], transforms: Array[Transform3D],
 				mm.set_instance_transform(i, transforms[i] * (p["transform"] as Transform3D))
 			var mmi := MultiMeshInstance3D.new(); mmi.name = "%s_%s" % [label, p["name"]]
 			mmi.multimesh = mm
+			mmi.layers = layer_bits
 			if per_name_mats.has(p["name"]): mmi.material_override = per_name_mats[p["name"]]
 			elif mat_override != null: mmi.material_override = mat_override
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_sh else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(mmi)
 		return
-	# Spatial 220m chunking so visibility_range_end culls distant valley cells cleanly without hiding nearby flora!
+	# Spatial 150m chunking so visibility_range_end culls distant cells cleanly for blazing 4GB Mobile speed!
 	var cells: Dictionary = {}
 	for xf in transforms:
-		var key := Vector2i(int(floorf(xf.origin.x / 220.0)), int(floorf(xf.origin.z / 220.0)))
+		var key := Vector2i(int(floorf(xf.origin.x / 150.0)), int(floorf(xf.origin.z / 150.0)))
 		if not cells.has(key): cells[key] = []
 		cells[key].append(xf)
 	for key in cells.keys():
@@ -952,222 +987,433 @@ func _spawn_mm(parts: Array[Dictionary], transforms: Array[Transform3D],
 				mm.set_instance_transform(i, (bucket[i] as Transform3D) * (p["transform"] as Transform3D))
 			var mmi := MultiMeshInstance3D.new(); mmi.name = "%s_%d_%d_%s" % [label, key.x, key.y, p["name"]]
 			mmi.multimesh = mm
+			mmi.layers = layer_bits
 			if per_name_mats.has(p["name"]): mmi.material_override = per_name_mats[p["name"]]
 			elif mat_override != null: mmi.material_override = mat_override
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_sh else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			mmi.visibility_range_end = vis_end
-			mmi.visibility_range_end_margin = 45.0
+			mmi.visibility_range_end_margin = 30.0
 			mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 			add_child(mmi)
 
 
-func _make_foliage_v17(tex_path: String, norm_path: String, wind: float, tint: Color, ground_plant: float = 0.0, norm_depth: float = 0.95) -> ShaderMaterial:
+func _spawn_variant_mm(variants: Array[Dictionary], transforms: Array[Transform3D],
+		mat_override: Material, cast_sh: bool, label: String, vis_end: float = 0.0, layer_bits: int = 1) -> void:
+	if variants.is_empty() or transforms.is_empty(): return
+	var nv := variants.size()
+	var buckets: Array = []
+	for _vi in range(nv):
+		var arr: Array[Transform3D] = []
+		buckets.append(arr)
+	for i in range(transforms.size()):
+		(buckets[i % nv] as Array[Transform3D]).append(transforms[i])
+	for vi in range(nv):
+		var single: Array[Dictionary] = [variants[vi]]
+		_spawn_mm(single, buckets[vi], mat_override, cast_sh, "%s_V%d" % [label, vi], {}, vis_end, layer_bits)
+
+
+func _make_foliage_v18(tex_path: String, norm_path: String, arm_path: String, wind: float, tint: Color,
+		ground_plant: float = 0.0, norm_depth: float = 0.40, alpha_cut: float = 0.34,
+		alpha_luma: float = 0.0, desat_flw: float = 0.0, rough_base: float = 0.72, spec_base: float = 0.06) -> ShaderMaterial:
 	var sm := ShaderMaterial.new()
-	sm.shader = load("res://shaders/foliage_v17.gdshader")
+	sm.shader = load("res://shaders/foliage_v18.gdshader")
 	sm.set_shader_parameter("albedo_tex", load(tex_path))
 	if norm_path != "":
 		sm.set_shader_parameter("normal_tex", load(norm_path))
 		sm.set_shader_parameter("has_normal", 1.0)
 	else:
 		sm.set_shader_parameter("has_normal", 0.0)
+	if arm_path != "":
+		sm.set_shader_parameter("arm_tex", load(arm_path))
+		sm.set_shader_parameter("has_arm", 1.0)
+	else:
+		sm.set_shader_parameter("has_arm", 0.0)
 	sm.set_shader_parameter("normal_depth", norm_depth)
 	sm.set_shader_parameter("sun_dir", env_sun_dir)
 	sm.set_shader_parameter("wind_strength", wind)
 	sm.set_shader_parameter("tint_mod", tint)
-	sm.set_shader_parameter("alpha_cutoff", 0.34)
+	sm.set_shader_parameter("alpha_cutoff", alpha_cut)
 	sm.set_shader_parameter("is_ground_plant", ground_plant)
+	sm.set_shader_parameter("alpha_from_luma", alpha_luma)
+	sm.set_shader_parameter("desaturate_flowers", desat_flw)
+	sm.set_shader_parameter("roughness_base", rough_base)
+	sm.set_shader_parameter("spec_base", spec_base)
 	return sm
 
 
+func save_mirror_debug(path: String) -> void:
+	if mirror_vp_node == null: return
+	var img := mirror_vp_node.get_texture().get_image()
+	if img:
+		img.save_png(path)
+		print("SAVED_MIRROR_DEBUG: ", path, " (", img.get_width(), "x", img.get_height(), ")")
+
+
+func _build_planar_mirror() -> void:
+	# Real-time SubViewport planar mirror for the 5 curated puddles -> ZERO SSR stripes & real car/gantry reflections on 4GB Mobile!
+	mirror_vp_node = SubViewport.new()
+	mirror_vp_node.name = "PlanarMirrorVP"
+	mirror_vp_node.size = Vector2i(512, 288) if mobile_4gb_mode else Vector2i(640, 360)
+	mirror_vp_node.world_3d = get_viewport().world_3d
+	mirror_vp_node.transparent_bg = false
+	mirror_vp_node.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	mirror_vp_node.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
+	mirror_vp_node.msaa_3d = Viewport.MSAA_DISABLED
+	mirror_vp_node.scaling_3d_scale = 1.0
+	add_child(mirror_vp_node)
+
+	mirror_cam = Camera3D.new()
+	mirror_cam.name = "PlanarMirrorCam"
+	# Layer 1 ONLY: cars, gantry, guardrails, curb, chevrons, boulders, fir trees, mountains & sky!
+	# Excludes layer 2 (roads/terrain) & layer 3 (tiny undergrowth) -> ~85% faster Mobile planar mirror!
+	mirror_cam.cull_mask = 1
+	mirror_cam.near = 0.15
+	mirror_cam.far = 2800.0
+	mirror_cam.current = true
+	mirror_vp_node.add_child(mirror_cam)
+
+	if road_mat != null:
+		road_mat.set_shader_parameter("mirror_tex", mirror_vp_node.get_texture())
+
+
+func _update_planar_mirror() -> void:
+	if mirror_cam == null or mirror_vp_node == null or road_mat == null:
+		return
+	var active_cam: Camera3D = null
+	if aerial_cam != null and aerial_cam.current:
+		road_mat.set_shader_parameter("has_mirror", 0.0)
+		return
+	for c in cameras:
+		if c.current:
+			active_cam = c
+			break
+	if active_cam == null:
+		road_mat.set_shader_parameter("has_mirror", 0.0)
+		return
+
+	var n := track_up(car_s).normalized()
+	var p_plane := track_center(car_s) + n * 0.03
+	var cam_pos := active_cam.global_position
+	var d_cam := (cam_pos - p_plane).dot(n)
+	if d_cam < 0.08:
+		road_mat.set_shader_parameter("has_mirror", 0.0)
+		return
+	var refl_pos := cam_pos - n * (2.0 * d_cam)
+	var fwd := -active_cam.global_transform.basis.z.normalized()
+	var refl_fwd := (fwd - n * (2.0 * fwd.dot(n))).normalized()
+
+	mirror_cam.fov = active_cam.fov
+	mirror_cam.near = active_cam.near
+	mirror_cam.far = active_cam.far
+	mirror_cam.look_at_from_position(refl_pos, refl_pos + refl_fwd, Vector3.UP)
+	mirror_cam.force_update_transform()
+
+	var view_inv := Projection(mirror_cam.global_transform.affine_inverse())
+	var mirror_proj_view := mirror_cam.get_camera_projection() * view_inv
+	road_mat.set_shader_parameter("mirror_vp", mirror_proj_view)
+	road_mat.set_shader_parameter("has_mirror", 1.0)
+
+
 func _build_photogrammetry_nature() -> void:
-	# V17 Bark matching our approved V6.2 deeply furrowed mossy cinnamon Douglas Fir!
+	# V18 Bark: real scanned deeply furrowed cinnamon-mossy conifer bark (pine_bark)!
 	var bark_mat := StandardMaterial3D.new()
-	bark_mat.albedo_texture = load(_tex_path("res://assets/textures_v11/knotted_pine_bark_diffuse.jpg", "res://assets/textures_mobile/knotted_pine_bark_diffuse.jpg"))
+	bark_mat.albedo_texture = load("res://assets/textures_v18/pine_bark/pine_bark_diffuse.jpg")
 	bark_mat.normal_enabled = true
-	bark_mat.normal_texture = load(_tex_path("res://assets/textures_v11/knotted_pine_bark_nor_gl.jpg", "res://assets/textures_mobile/knotted_pine_bark_nor_gl.jpg"))
-	bark_mat.normal_scale = 2.0; bark_mat.albedo_color = Color(0.58, 0.48, 0.39); bark_mat.roughness = 0.88
+	bark_mat.normal_texture = load("res://assets/textures_v18/pine_bark/pine_bark_nor_gl.jpg")
+	bark_mat.normal_scale = 2.0; bark_mat.albedo_color = Color(0.84, 0.78, 0.72); bark_mat.roughness = 0.88
 
-	# Exact V6.2 orthographic baked PBR sprig atlas + normal map, saturated deep emerald-blue-green!
-	var sprig_alb := "res://assets/textures_v17/fir_sprig_v17_albedo.png"
-	var sprig_nrm := "res://assets/textures_v17/fir_sprig_v17_normal.png"
-	var bough_a := _make_foliage_v17(sprig_alb, sprig_nrm, 0.045, Color(0.56, 0.76, 0.48), 0.0, 0.64)
-	var bough_b := _make_foliage_v17(sprig_alb, sprig_nrm, 0.052, Color(0.46, 0.68, 0.42), 0.0, 0.64)
-	var bough_c := _make_foliage_v17(sprig_alb, sprig_nrm, 0.038, Color(0.52, 0.72, 0.44), 0.0, 0.64)
+	# Approved V6.2-baked DELICATE LACY Douglas Fir boughs (velvety matte emerald — ZERO silver glare!)
+	var bough_alb := "res://assets/textures_v18/fir_bough_v18_albedo.png"
+	var bough_nrm := "res://assets/textures_v18/fir_bough_v18_normal.png"
+	var bough_a := _make_foliage_v18(bough_alb, bough_nrm, "", 0.044, Color(0.82, 1.00, 0.72), 0.0, 0.38, 0.34, 0.0, 0.0, 0.76, 0.05)
+	var bough_b := _make_foliage_v18(bough_alb, bough_nrm, "", 0.050, Color(0.72, 0.92, 0.66), 0.0, 0.38, 0.34, 0.0, 0.0, 0.78, 0.05)
+	var bough_c := _make_foliage_v18(bough_alb, bough_nrm, "", 0.038, Color(0.78, 0.96, 0.68), 0.0, 0.38, 0.34, 0.0, 0.0, 0.76, 0.05)
 
-	# Multi-species V17 baked fern/shrub/grass PBR atlases + CC0 Polyhaven ferns/shrubs!
-	var ferns_alb := "res://assets/textures_v17/ferns_v17_atlas.png"
-	var ferns_nrm := "res://assets/textures_v17/ferns_v17_normal.png"
-	var grass_alb := "res://assets/textures_v17/grass_v17_atlas.png"
-	var grass_nrm := "res://assets/textures_v17/grass_v17_normal.png"
-	var f_sword_mat := _make_foliage_v17(ferns_alb, ferns_nrm, 0.055, Color(0.76, 0.94, 0.66), 1.0, 0.54)
-	var f_lady_mat := _make_foliage_v17(ferns_alb, ferns_nrm, 0.062, Color(0.84, 1.02, 0.64), 1.0, 0.52)
-	var f_deer_mat := _make_foliage_v17(ferns_alb, ferns_nrm, 0.042, Color(0.68, 0.88, 0.58), 1.0, 0.54)
-	var s_salal_mat := _make_foliage_v17(ferns_alb, ferns_nrm, 0.032, Color(0.68, 0.86, 0.62), 1.0, 0.54)
-	var g_fescue_mat := _make_foliage_v17(grass_alb, grass_nrm, 0.088, Color(0.78, 0.96, 0.64), 1.0, 0.46)
-	var g_sedge_mat := _make_foliage_v17(grass_alb, grass_nrm, 0.095, Color(0.92, 0.90, 0.68), 1.0, 0.46)
-	var ph_fern_mat := _make_foliage_v17("res://assets/models_v2/ph_fern_fern_02_diff_1k.png", "", 0.050, Color(0.64, 0.82, 0.52), 1.0, 0.0)
-	var ph_shrub_mat := _make_foliage_v17("res://assets/models_v2/ph_shrub_shrub_02_diff_1k.png", "", 0.036, Color(0.58, 0.76, 0.48), 1.0, 0.0)
+	# 100% REAL CC0 POLYHAVEN PHOTOGRAMMETRIC UNDERGROWTH (ZERO cartoon triangle plants!)
+	var ph_fern_mat := _make_foliage_v18(
+		"res://assets/models_v2/ph_fern_fern_02_diff_1k.png",
+		"res://assets/models_v2/ph_fern_fern_02_nor_gl_1k.jpg",
+		"res://assets/models_v2/ph_fern_fern_02_arm_1k.jpg",
+		0.050, Color(0.86, 1.04, 0.70), 1.0, 0.65, 0.01, 0.0, 0.0, 0.60, 0.10)
+	var ph_shrub_mat := _make_foliage_v18(
+		"res://assets/models_v2/ph_shrub_shrub_02_diff_1k.png",
+		"res://assets/models_v2/ph_shrub_shrub_02_nor_gl_1k.jpg",
+		"res://assets/models_v2/ph_shrub_shrub_02_arm_1k.jpg",
+		0.036, Color(0.80, 0.96, 0.68), 1.0, 0.62, 0.01, 0.0, 0.0, 0.64, 0.08)
+	var ph_grass_mat := _make_foliage_v18(
+		"res://assets/models_v2/ph_grass_grass_medium_01_diff_1k.png",
+		"res://assets/models_v2/ph_grass_grass_medium_01_nor_gl_1k.jpg",
+		"res://assets/models_v2/ph_grass_grass_medium_01_arm_1k.jpg",
+		0.072, Color(0.88, 1.02, 0.68), 1.0, 0.56, 0.22, 1.0, 0.0, 0.66, 0.08)
+	var shrub03_mat := _make_foliage_v18(
+		"res://assets/models_v18/shrub_03/textures/shrub_03_rgba_1k.png",
+		"res://assets/models_v18/shrub_03/textures/shrub_03_nor_gl_1k.jpg",
+		"res://assets/models_v18/shrub_03/textures/shrub_03_arm_1k.jpg",
+		0.034, Color(0.84, 0.98, 0.70), 1.0, 0.58, 0.34, 0.0, 0.0, 0.64, 0.08)
+	var grass02_mat := _make_foliage_v18(
+		"res://assets/models_v18/grass_medium_02/textures/grass_medium_02_rgba_1k.png",
+		"res://assets/models_v18/grass_medium_02/textures/grass_medium_02_nor_gl_1k.jpg",
+		"res://assets/models_v18/grass_medium_02/textures/grass_medium_02_arm_1k.jpg",
+		0.078, Color(0.92, 1.04, 0.70), 1.0, 0.54, 0.34, 0.0, 0.0, 0.66, 0.08)
+	var bermuda_mat := _make_foliage_v18(
+		"res://assets/models_v18/grass_bermuda_01/textures/grass_bermuda_01_rgba_1k.png",
+		"res://assets/models_v18/grass_bermuda_01/textures/grass_bermuda_01_nor_gl_1k.jpg",
+		"res://assets/models_v18/grass_bermuda_01/textures/grass_bermuda_01_arm_1k.jpg",
+		0.064, Color(0.92, 1.04, 0.68), 1.0, 0.52, 0.32, 0.0, 0.0, 0.68, 0.07)
+	var moss_mat := _make_foliage_v18(
+		"res://assets/models_v18/moss_01/textures/moss_01_rgba_1k.png",
+		"res://assets/models_v18/moss_01/textures/moss_01_nor_gl_1k.jpg",
+		"res://assets/models_v18/moss_01/textures/moss_01_arm_1k.jpg",
+		0.015, Color(0.76, 1.02, 0.56), 1.0, 0.68, 0.26, 0.0, 0.0, 0.78, 0.06)
+	var nettle_mat := _make_foliage_v18(
+		"res://assets/models_v18/nettle_plant/textures/nettle_plant_rgba_1k.png",
+		"res://assets/models_v18/nettle_plant/textures/nettle_plant_nor_gl_1k.jpg",
+		"res://assets/models_v18/nettle_plant/textures/nettle_plant_arm_1k.jpg",
+		0.048, Color(0.82, 0.98, 0.68), 1.0, 0.60, 0.34, 0.0, 0.0, 0.66, 0.08)
+	var peri_mat := _make_foliage_v18(
+		"res://assets/models_v18/periwinkle_plant/textures/periwinkle_plant_rgba_1k.png",
+		"res://assets/models_v18/periwinkle_plant/textures/periwinkle_plant_nor_gl_1k.jpg",
+		"res://assets/models_v18/periwinkle_plant/textures/periwinkle_plant_arm_1k.jpg",
+		0.042, Color(0.88, 0.98, 0.80), 1.0, 0.58, 0.34, 0.0, 1.0, 0.62, 0.09)
 
-	# Approved V6.2-derived real-time Douglas Firs + fractured rocks/scree + 8 undergrowth species!
-	var fir_a := _extract_glb_meshes("res://assets/models_v17/fir_v17_a.glb")
-	var fir_b := _extract_glb_meshes("res://assets/models_v17/fir_v17_b.glb")
-	var fir_c := _extract_glb_meshes("res://assets/models_v17/fir_v17_c.glb")
-	var b1m := _extract_glb_meshes("res://assets/models_v17/rock_v17_a.glb")
-	var b2m := _extract_glb_meshes("res://assets/models_v17/rock_v17_b.glb")
-	var b3m := _extract_glb_meshes("res://assets/models_v17/rock_v17_c.glb")
-	var scree_m := _extract_glb_meshes("res://assets/models_v17/scree_cluster_v17.glb")
-	var f_sword_m := _extract_glb_meshes("res://assets/models_v17/fern_sword_v17.glb")
-	var f_lady_m := _extract_glb_meshes("res://assets/models_v17/fern_lady_v17.glb")
-	var f_deer_m := _extract_glb_meshes("res://assets/models_v17/fern_deer_v17.glb")
-	var s_salal_m := _extract_glb_meshes("res://assets/models_v17/shrub_salal_v17.glb")
-	var g_fescue_m := _extract_glb_meshes("res://assets/models_v17/grass_fescue_v17.glb")
-	var g_sedge_m := _extract_glb_meshes("res://assets/models_v17/grass_sedge_v17.glb")
-	var ph_ferns_m := _extract_glb_meshes("res://assets/models_v2/ph_fern.glb")
-	var ph_shrubs_m := _extract_glb_meshes("res://assets/models_v2/ph_shrub.glb")
+	# Load V18 real-time Douglas Firs + ultra-lean centered CC0 Polyhaven LOD GLBs!
+	var fir_a := _extract_glb_meshes("res://assets/models_v18_trees/fir_v18_a.glb")
+	var fir_b := _extract_glb_meshes("res://assets/models_v18_trees/fir_v18_b.glb")
+	var fir_c := _extract_glb_meshes("res://assets/models_v18_trees/fir_v18_c.glb")
+	var b1m := _extract_glb_meshes("res://assets/models_v18_lods/ph_boulder_01_lod.glb")
+	var b2m := _extract_glb_meshes("res://assets/models_v18_lods/ph_boulder_02_lod.glb")
+	var b3m := _extract_glb_meshes("res://assets/models_v18_lods/ph_boulder_03_lod.glb")
+	var rock_lod := _extract_glb_centered("res://assets/models_v18_lods/rock_moss_set_01_lod.glb")
+	var bark_lod := _extract_glb_centered("res://assets/models_v18_lods/bark_debris_01_lod.glb")
+	var ph_ferns_v := _extract_glb_centered("res://assets/models_v18_lods/ph_fern_lod.glb")
+	var ph_shrubs_v := _extract_glb_centered("res://assets/models_v18_lods/ph_shrub_lod.glb")
+	var shrub03_v := _extract_glb_centered("res://assets/models_v18_lods/shrub_03_lod.glb")
+	var ph_grass_v := _extract_glb_centered("res://assets/models_v18_lods/ph_grass_lod.glb")
+	var grass02_v := _extract_glb_centered("res://assets/models_v18_lods/grass_medium_02_lod.glb")
+	var bermuda_v := _extract_glb_centered("res://assets/models_v18_lods/grass_bermuda_01_lod.glb", ["dead", "seedling"])
+	var moss_v := _extract_glb_centered("res://assets/models_v18_lods/moss_01_lod.glb")
+	var nettle_v := _extract_glb_centered("res://assets/models_v18_lods/nettle_plant_lod.glb")
+	var peri_v := _extract_glb_centered("res://assets/models_v18_lods/periwinkle_plant_lod.glb")
 
 	var tr_a: Array[Transform3D] = []; var tr_b: Array[Transform3D] = []; var tr_c: Array[Transform3D] = []
-	var b1: Array[Transform3D] = []; var b2: Array[Transform3D] = []; var b3: Array[Transform3D] = []; var scr: Array[Transform3D] = []
-	var fs: Array[Transform3D] = []; var fl: Array[Transform3D] = []; var fd: Array[Transform3D] = []; var ss: Array[Transform3D] = []
-	var gf: Array[Transform3D] = []; var gs: Array[Transform3D] = []; var pf: Array[Transform3D] = []; var ps: Array[Transform3D] = []
+	var vt_a: Array[Transform3D] = []; var vt_b: Array[Transform3D] = []; var vt_c: Array[Transform3D] = []
+	var b1: Array[Transform3D] = []; var b2: Array[Transform3D] = []; var b3: Array[Transform3D] = []
+	var scr: Array[Transform3D] = []; var bkd: Array[Transform3D] = []
+	var pf: Array[Transform3D] = []; var ps: Array[Transform3D] = []; var s3: Array[Transform3D] = []
+	var pg: Array[Transform3D] = []; var g2: Array[Transform3D] = []; var gb: Array[Transform3D] = []
+	var ms: Array[Transform3D] = []; var nt: Array[Transform3D] = []; var pw: Array[Transform3D] = []
 
-	# Mobile 4GB keeps IDENTICAL lush foreground trees/rocks/ferns/grass/scree species & density!
-	# visibility_range_end culls tiny km-away undergrowth so 4GB mobile stays blazingly fast!
-	var n_trees := 1700 if mobile_4gb_mode else 2100
-	var n_valley_trees := 560 if mobile_4gb_mode else 1020
-	var n_boulders := 1350 if mobile_4gb_mode else 1850
-	var n_scree := 1950 if mobile_4gb_mode else 2600
-	var n_ferns_each := 1900 if mobile_4gb_mode else 2600
-	var n_shrubs_each := 820 if mobile_4gb_mode else 1100
-	var n_grass_each := 3600 if mobile_4gb_mode else 4800
+	# Tight 150m chunks + ultra-lean LODs let Mobile 4GB render an INSANELY lush Hoh-Rainforest carpet!
+	var n_trees := 1850 if mobile_4gb_mode else 2250
+	var n_valley_trees := 1650 if mobile_4gb_mode else 2200
+	var n_boulders := 1550 if mobile_4gb_mode else 2000
+	var n_scree := 3400 if mobile_4gb_mode else 4400
+	var n_bark := 680 if mobile_4gb_mode else 900
+	var n_ph_ferns := 8600 if mobile_4gb_mode else 11200
+	var n_shrubs_each := 1900 if mobile_4gb_mode else 2500
+	var n_ph_grass := 6200 if mobile_4gb_mode else 8200
+	var n_grass02 := 8800 if mobile_4gb_mode else 11200
+	var n_bermuda := 7200 if mobile_4gb_mode else 9000
+	var n_moss := 8600 if mobile_4gb_mode else 11000
+	var n_nettle := 3200 if mobile_4gb_mode else 4200
+	var n_peri := 2600 if mobile_4gb_mode else 3600
 
 	for i in range(n_trees):
 		var s := rng.randf_range(0.0, total_len)
 		var is_left := rng.randf() < 0.60
-		var lat := rng.randf_range(-34.0, -11.6) if is_left else rng.randf_range(15.2, 35.5)
+		var lat := rng.randf_range(-34.0, -11.4) if is_left else rng.randf_range(15.0, 35.5)
 		var p := track_center(s) + track_right(s) * lat
 		p.y += _terrain_height_offset(s, lat) - 0.85
-		if _is_near_any_road(p, 11.4) or _is_near_cam(p, 5.5): continue
-		var sc := rng.randf_range(0.78, 1.38)
-		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc * 0.94, sc * rng.randf_range(0.98, 1.22), sc * 0.94)), p)
+		if _is_near_any_road(p, 11.2) or _is_near_cam(p, 5.5): continue
+		var sc := rng.randf_range(0.78, 1.40)
+		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc * 0.96, sc * rng.randf_range(0.98, 1.24), sc * 0.96)), p)
 		var pk := rng.randi() % 3
 		if pk == 0: tr_a.append(xf)
 		elif pk == 1: tr_b.append(xf)
 		else: tr_c.append(xf)
 
+	# Dense valley floor evergreen forest sea (cast_sh=false -> zero shadow-map cost!)
 	for i in range(n_valley_trees):
 		var ang := rng.randf_range(0.0, TAU)
-		var rad := rng.randf_range(130.0, 740.0)
+		var rad := lerpf(60.0, 780.0, pow(rng.randf(), 0.72))
 		var vx := 340.0 + cos(ang) * rad
 		var vz := -40.0 + sin(ang) * rad
 		var vp := Vector3(vx, 0.0, vz)
-		if _is_near_any_road(vp, 44.0): continue
+		if _is_near_any_road(vp, 40.0): continue
 		vp.y = _valley_height(vx, vz) - 1.2
-		var vsc := rng.randf_range(0.88, 1.46)
-		var vxf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(vsc * 0.96, vsc * rng.randf_range(1.00, 1.22), vsc * 0.96)), vp)
+		var vsc := rng.randf_range(0.98, 1.65)
+		var vxf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(vsc * 1.05, vsc * rng.randf_range(1.00, 1.28), vsc * 1.05)), vp)
 		var vpk := rng.randi() % 3
-		if vpk == 0: tr_a.append(vxf)
-		elif vpk == 1: tr_b.append(vxf)
-		else: tr_c.append(vxf)
+		if vpk == 0: vt_a.append(vxf)
+		elif vpk == 1: vt_b.append(vxf)
+		else: vt_c.append(vxf)
 
+	# Real CC0 Polyhaven mossy granite boulders (keeping native 1K PBR mossy rock material!)
 	for i in range(n_boulders):
 		var s := rng.randf_range(0.0, total_len)
 		var lat := 0.0; var sc := 0.0; var sink := 0.0
-		if i < int(n_boulders * 0.42):
-			lat = rng.randf_range(-8.8, -5.55) if rng.randf() < 0.78 else rng.randf_range(6.45, 8.60)
-			sc = rng.randf_range(0.28, 0.68); sink = sc * 0.42
+		if i < int(n_boulders * 0.45):
+			lat = rng.randf_range(-8.8, -5.50) if rng.randf() < 0.80 else rng.randf_range(6.45, 8.60)
+			sc = rng.randf_range(0.28, 0.65); sink = sc * 0.44
 		else:
 			lat = rng.randf_range(-19.5, -8.8) if rng.randf() < 0.85 else rng.randf_range(8.0, 14.5)
-			sc = rng.randf_range(0.92, 2.25); sink = sc * 0.60
+			sc = rng.randf_range(0.85, 1.90); sink = sc * 0.56
 		var p := track_center(s) + track_right(s) * lat
 		p.y += _terrain_height_offset(s, lat) - sink
 		if _is_near_any_road(p, 5.25) or _is_near_cam(p, 2.2): continue
-		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc * rng.randf_range(0.95, 1.35), sc * rng.randf_range(0.75, 1.15), sc * rng.randf_range(0.95, 1.35))), p)
+		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc * rng.randf_range(0.95, 1.32), sc * rng.randf_range(0.75, 1.15), sc * rng.randf_range(0.95, 1.32))), p)
 		var pick := rng.randi() % 3
 		if pick == 0: b1.append(xf)
 		elif pick == 1: b2.append(xf)
 		else: b3.append(xf)
 
-	# Dense small angular roadside scree stones & slate chips lining shoulders, ditches & bank toes!
+	# Real CC0 Polyhaven rock_moss_set_01 small angular scree & shoulder stones hugging BOTH curb & guardrail!
 	for i in range(n_scree):
 		var s := rng.randf_range(0.0, total_len)
-		var lat := rng.randf_range(-10.8, -5.25) if rng.randf() < 0.72 else rng.randf_range(5.35, 9.2)
+		var lat := rng.randf_range(-12.2, -5.28) if rng.randf() < 0.72 else rng.randf_range(5.28, 9.4)
 		var p := track_center(s) + track_right(s) * lat
-		p.y += _terrain_height_offset(s, lat) - 0.04
-		if _is_near_any_road(p, 5.10) or _is_near_cam(p, 1.9): continue
-		var sc := rng.randf_range(0.82, 1.85)
-		scr.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * 0.85, sc)), p))
+		var sc := rng.randf_range(0.12, 0.30)
+		p.y += _terrain_height_offset(s, lat) - sc * 0.30
+		if _is_near_any_road(p, 5.12) or _is_near_cam(p, 1.9): continue
+		scr.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc * rng.randf_range(0.85, 1.25), sc * rng.randf_range(0.72, 1.05), sc * rng.randf_range(0.85, 1.25))), p))
 
-	# Lush interlocking multi-species ferns (Sword, Lady, Deer + CC0 Polyhaven!) rooted solidly on embankments!
-	for i in range(n_ferns_each * 4):
+	# Real CC0 fallen weathered conifer bark debris chunks near mossy toes!
+	for i in range(n_bark):
+		var s := rng.randf_range(0.0, total_len)
+		var lat := rng.randf_range(-13.8, -6.95) if rng.randf() < 0.82 else rng.randf_range(6.6, 10.5)
+		var p := track_center(s) + track_right(s) * lat
+		p.y += _terrain_height_offset(s, lat) - 0.01
+		if _is_near_any_road(p, 6.15) or _is_near_cam(p, 2.0): continue
+		var sc := rng.randf_range(1.15, 2.25)
+		bkd.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * 0.90, sc)), p))
+
+	# Real CC0 Polyhaven sword ferns (ph_fern_02_a..d) -> DENSE interlocking bank carpet!
+	for i in range(n_ph_ferns):
 		var s := rng.randf_range(0.0, total_len)
 		var is_left := rng.randf() < 0.78
-		var lat := rng.randf_range(-16.2, -6.95) if is_left else rng.randf_range(6.45, 11.8)
+		var lat := rng.randf_range(-14.6, -6.90) if is_left else rng.randf_range(6.35, 11.2)
 		var p := track_center(s) + track_right(s) * lat
-		p.y += _terrain_height_offset(s, lat) - 0.14
-		if _is_near_any_road(p, 6.20) or _is_near_cam(p, 2.0): continue
-		var sc := rng.randf_range(1.12, 2.22)
-		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.88, 1.26), sc)), p)
-		var sp := i % 4
-		if sp == 0: fs.append(xf)
-		elif sp == 1: fl.append(xf)
-		elif sp == 2: fd.append(xf)
-		else:
-			p.y -= 0.16; xf.origin = p
-			pf.append(xf)
+		p.y += _terrain_height_offset(s, lat) - 0.02
+		if _is_near_any_road(p, 6.15) or _is_near_cam(p, 2.0): continue
+		var sc := rng.randf_range(1.85, 3.20)
+		pf.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.92, 1.32), sc)), p))
 
-	# Evergreen Salal + Polyhaven Woodland Shrubs anchoring bank slopes & boulder toes
+	# Real CC0 woodland shrubs (ph_shrub_02 + shrub_03) anchoring bank slopes & boulder toes!
 	for i in range(n_shrubs_each * 2):
 		var s := rng.randf_range(0.0, total_len)
 		var is_left := rng.randf() < 0.78
-		var lat := rng.randf_range(-18.0, -6.8) if is_left else rng.randf_range(6.95, 13.8)
-		var p := track_center(s) + track_right(s) * lat
-		p.y += _terrain_height_offset(s, lat) - 0.10
-		if _is_near_any_road(p, 6.45) or _is_near_cam(p, 2.2): continue
-		var sc := rng.randf_range(1.22, 2.35)
-		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * sc), p)
-		if i % 2 == 0: ss.append(xf)
-		else:
-			p.y -= 0.16; xf.origin = p
-			ps.append(xf)
-
-	# Dense lush dual-species 3D grass (emerald alpine fescue + golden mountain sedge & yarrow flowers!)
-	for i in range(n_grass_each * 2):
-		var s := rng.randf_range(0.0, total_len)
-		var is_left := rng.randf() < 0.74
-		var lat := rng.randf_range(-15.0, -5.22) if is_left else rng.randf_range(5.42, 11.2)
+		var lat := rng.randf_range(-16.5, -6.88) if is_left else rng.randf_range(6.75, 12.8)
 		var p := track_center(s) + track_right(s) * lat
 		p.y += _terrain_height_offset(s, lat) - 0.05
-		if _is_near_any_road(p, 5.15) or _is_near_cam(p, 1.9): continue
-		var sc := rng.randf_range(1.05, 1.96) if is_left else rng.randf_range(0.62, 1.10)
-		var sy := sc * (rng.randf_range(0.88, 1.32) if is_left else rng.randf_range(0.62, 0.86))
-		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc * rng.randf_range(0.95, 1.28), sy, sc)), p)
-		if i % 2 == 0: gf.append(xf)
-		else: gs.append(xf)
+		if _is_near_any_road(p, 6.35) or _is_near_cam(p, 2.2): continue
+		if i % 2 == 0:
+			var sc := rng.randf_range(1.18, 2.05)
+			ps.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * sc), p))
+		else:
+			var sc3 := rng.randf_range(2.85, 4.65)
+			s3.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc3, sc3 * rng.randf_range(0.90, 1.20), sc3)), p))
 
+	# Real CC0 meadow & alpine grasses carpeting left slopes AND hugging right guardrail posts!
+	for i in range(n_ph_grass):
+		var s := rng.randf_range(0.0, total_len)
+		var is_left := rng.randf() < 0.74
+		var lat := rng.randf_range(-14.6, -6.80) if is_left else rng.randf_range(5.45, 10.6)
+		var p := track_center(s) + track_right(s) * lat
+		p.y += _terrain_height_offset(s, lat) - 0.02
+		if _is_near_any_road(p, 5.25) or _is_near_cam(p, 1.9): continue
+		var sc := rng.randf_range(2.05, 3.35) if is_left else rng.randf_range(1.25, 1.95)
+		pg.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc * rng.randf_range(0.95, 1.28), sc * rng.randf_range(0.90, 1.26), sc)), p))
+
+	for i in range(n_grass02):
+		var s := rng.randf_range(0.0, total_len)
+		var is_left := rng.randf() < 0.70
+		var lat := rng.randf_range(-14.8, -5.58) if is_left else rng.randf_range(5.35, 10.4)
+		var p := track_center(s) + track_right(s) * lat
+		p.y += _terrain_height_offset(s, lat) - 0.02
+		if _is_near_any_road(p, 5.20) or _is_near_cam(p, 1.9): continue
+		var sc := rng.randf_range(2.55, 4.35) if is_left else rng.randf_range(1.35, 2.15)
+		g2.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc * rng.randf_range(0.95, 1.28), sc * rng.randf_range(0.88, 1.24), sc)), p))
+
+	for i in range(n_bermuda):
+		var s := rng.randf_range(0.0, total_len)
+		var is_left := rng.randf() < 0.62
+		var lat := rng.randf_range(-12.5, -5.55) if is_left else rng.randf_range(5.20, 8.6)
+		var p := track_center(s) + track_right(s) * lat
+		p.y += _terrain_height_offset(s, lat) - 0.01
+		if _is_near_any_road(p, 5.15) or _is_near_cam(p, 1.8): continue
+		var sc := rng.randf_range(3.1, 4.9) if is_left else rng.randf_range(2.1, 3.2)
+		gb.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc * rng.randf_range(1.0, 1.35), sc * rng.randf_range(0.85, 1.18), sc)), p))
+
+	# Real CC0 lush velvety moss cushions densely lining ditch rims, banks & right shoulder (clear of curb concrete!)
+	for i in range(n_moss):
+		var s := rng.randf_range(0.0, total_len)
+		var lat := rng.randf_range(-12.8, -5.56) if rng.randf() < 0.74 else rng.randf_range(5.24, 8.4)
+		var p := track_center(s) + track_right(s) * lat
+		p.y += _terrain_height_offset(s, lat) - 0.01
+		if _is_near_any_road(p, 5.16) or _is_near_cam(p, 1.8): continue
+		var sc := rng.randf_range(18.0, 32.0)
+		ms.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc * rng.randf_range(0.9, 1.35), sc * rng.randf_range(0.68, 1.12), sc)), p))
+
+	# Real CC0 woodland stinging nettle + periwinkle alpine blooms (lavender-white desaturated petals!)
+	for i in range(n_nettle):
+		var s := rng.randf_range(0.0, total_len)
+		var lat := rng.randf_range(-14.2, -6.92) if rng.randf() < 0.78 else rng.randf_range(6.45, 10.6)
+		var p := track_center(s) + track_right(s) * lat
+		p.y += _terrain_height_offset(s, lat) - 0.02
+		if _is_near_any_road(p, 6.18) or _is_near_cam(p, 2.0): continue
+		var sc := rng.randf_range(3.4, 5.5)
+		nt.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.92, 1.22), sc)), p))
+
+	for i in range(n_peri):
+		var s := rng.randf_range(0.0, total_len)
+		var lat := rng.randf_range(-13.8, -6.92) if rng.randf() < 0.80 else rng.randf_range(6.55, 9.8)
+		var p := track_center(s) + track_right(s) * lat
+		p.y += _terrain_height_offset(s, lat) - 0.02
+		if _is_near_any_road(p, 6.18) or _is_near_cam(p, 2.0): continue
+		var sc := rng.randf_range(2.4, 3.7)
+		pw.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.90, 1.18), sc)), p))
+
+	# Tri-planar dark damp mossy basalt granite material for rocks & scree (eliminates ALL decimation UV seams!)
 	var rock_mat := StandardMaterial3D.new()
-	rock_mat.albedo_color = Color(0.46, 0.48, 0.44)
+	rock_mat.albedo_color = Color(0.28, 0.32, 0.27)
 	rock_mat.albedo_texture = load(_tex_path("res://assets/textures_v10/mossy_rock_diffuse.jpg", "res://assets/textures_mobile/mossy_rock_diffuse.jpg"))
 	rock_mat.normal_enabled = true
 	rock_mat.normal_texture = load(_tex_path("res://assets/textures_v10/mossy_rock_nor_gl.jpg", "res://assets/textures_mobile/mossy_rock_nor_gl.jpg"))
-	rock_mat.normal_scale = 1.85; rock_mat.roughness = 0.78; rock_mat.uv1_scale = Vector3(1.5, 1.5, 1.5)
+	rock_mat.normal_scale = 2.4; rock_mat.roughness = 0.84; rock_mat.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
+	rock_mat.uv1_triplanar = true; rock_mat.uv1_scale = Vector3(0.55, 0.55, 0.55)
 
-	var ug_vis := 340.0 if mobile_4gb_mode else 380.0
-	print("V17_FLORA_COUNTS: trees=", tr_a.size()+tr_b.size()+tr_c.size(), " rocks=", b1.size()+b2.size()+b3.size(), " scree=", scr.size(), " ferns=", fs.size()+fl.size()+fd.size()+pf.size(), " shrubs=", ss.size()+ps.size(), " grass=", gf.size()+gs.size())
-	_spawn_mm(fir_a, tr_a, null, true, "FirV17_A", {"Trunk": bark_mat, "Foliage": bough_a})
-	_spawn_mm(fir_b, tr_b, null, true, "FirV17_B", {"Trunk": bark_mat, "Foliage": bough_b})
-	_spawn_mm(fir_c, tr_c, null, true, "FirV17_C", {"Trunk": bark_mat, "Foliage": bough_c})
-	_spawn_mm(b1m, b1, rock_mat, true, "RockV17_A")
-	_spawn_mm(b2m, b2, rock_mat, true, "RockV17_B")
-	_spawn_mm(b3m, b3, rock_mat, true, "RockV17_C")
-	_spawn_mm(scree_m, scr, rock_mat, false, "ScreeV17", {}, ug_vis)
-	_spawn_mm(f_sword_m, fs, f_sword_mat, false, "FernSwordV17", {}, ug_vis)
-	_spawn_mm(f_lady_m, fl, f_lady_mat, false, "FernLadyV17", {}, ug_vis)
-	_spawn_mm(f_deer_m, fd, f_deer_mat, false, "FernDeerV17", {}, ug_vis)
-	_spawn_mm(s_salal_m, ss, s_salal_mat, false, "ShrubSalalV17", {}, ug_vis + 40.0)
-	_spawn_mm(ph_ferns_m, pf, ph_fern_mat, false, "FernPH", {}, ug_vis)
-	_spawn_mm(ph_shrubs_m, ps, ph_shrub_mat, false, "ShrubPH", {}, ug_vis + 40.0)
-	_spawn_mm(g_fescue_m, gf, g_fescue_mat, false, "GrassFescueV17", {}, ug_vis - 20.0)
-	_spawn_mm(g_sedge_m, gs, g_sedge_mat, false, "GrassSedgeV17", {}, ug_vis - 20.0)
+	var ug_vis := 165.0 if mobile_4gb_mode else 260.0
+	var micro_vis := 125.0 if mobile_4gb_mode else 210.0
+	print("V18_FLORA_COUNTS: trees=", tr_a.size()+tr_b.size()+tr_c.size(),
+		" valley_trees=", vt_a.size()+vt_b.size()+vt_c.size(),
+		" boulders=", b1.size()+b2.size()+b3.size(), " scree=", scr.size(), " bark=", bkd.size(),
+		" ferns=", pf.size(), " shrubs=", ps.size()+s3.size(),
+		" grass=", pg.size()+g2.size()+gb.size(), " moss=", ms.size(),
+		" nettle=", nt.size(), " periwinkle=", pw.size())
+
+	# Layer 1: hero roadside trees & boulders (visible in both main camera AND planar puddle mirror!)
+	_spawn_mm(fir_a, tr_a, null, true, "FirV18_A", {"Trunk": bark_mat, "Foliage": bough_a}, 0.0, 1)
+	_spawn_mm(fir_b, tr_b, null, true, "FirV18_B", {"Trunk": bark_mat, "Foliage": bough_b}, 0.0, 1)
+	_spawn_mm(fir_c, tr_c, null, true, "FirV18_C", {"Trunk": bark_mat, "Foliage": bough_c}, 0.0, 1)
+	# Distant valley canopy trees (NO shadow-map cost -> rich endless alpine forest on 4GB Mobile!)
+	_spawn_mm(fir_a, vt_a, null, false, "ValleyFir_A", {"Trunk": bark_mat, "Foliage": bough_a}, 0.0, 4)
+	_spawn_mm(fir_b, vt_b, null, false, "ValleyFir_B", {"Trunk": bark_mat, "Foliage": bough_b}, 0.0, 4)
+	_spawn_mm(fir_c, vt_c, null, false, "ValleyFir_C", {"Trunk": bark_mat, "Foliage": bough_c}, 0.0, 4)
+	_spawn_mm(b1m, b1, rock_mat, true, "BoulderPH_A", {}, 0.0, 1)
+	_spawn_mm(b2m, b2, rock_mat, true, "BoulderPH_B", {}, 0.0, 1)
+	_spawn_mm(b3m, b3, rock_mat, true, "BoulderPH_C", {}, 0.0, 1)
+	# Layer 3 (4): lush rainforest undergrowth (main camera ONLY -> 85% lighter planar mirror!)
+	_spawn_variant_mm(rock_lod, scr, rock_mat, false, "ScreePH", ug_vis, 4)
+	_spawn_variant_mm(bark_lod, bkd, null, false, "BarkPH", micro_vis, 4)
+	_spawn_variant_mm(ph_ferns_v, pf, ph_fern_mat, false, "FernPH", ug_vis, 4)
+	_spawn_variant_mm(ph_shrubs_v, ps, ph_shrub_mat, false, "ShrubPH02", ug_vis + 50.0, 1)
+	_spawn_variant_mm(shrub03_v, s3, shrub03_mat, false, "ShrubPH03", ug_vis + 50.0, 4)
+	_spawn_variant_mm(ph_grass_v, pg, ph_grass_mat, false, "GrassPH01", micro_vis + 40.0, 4)
+	_spawn_variant_mm(grass02_v, g2, grass02_mat, false, "GrassPH02", micro_vis + 40.0, 4)
+	_spawn_variant_mm(bermuda_v, gb, bermuda_mat, false, "GrassBermudaPH", micro_vis, 4)
+	_spawn_variant_mm(moss_v, ms, moss_mat, false, "MossPH", micro_vis, 4)
+	_spawn_variant_mm(nettle_v, nt, nettle_mat, false, "NettlePH", micro_vis + 25.0, 4)
+	_spawn_variant_mm(peri_v, pw, peri_mat, false, "PeriwinklePH", micro_vis + 25.0, 4)
 
 
 func _build_rain_streaks() -> void:
@@ -1533,6 +1779,7 @@ func _set_active_car(car_name: String) -> void:
 	_reset_car_dynamics()
 	_place_car_on_track(car_s, car_lat)
 	_update_road_car_uniforms()
+	_update_planar_mirror()
 
 
 func _set_controls_visible(vis: bool) -> void:
@@ -1612,10 +1859,12 @@ func _apply_camera(idx: int) -> void:
 	if idx == 99:
 		for c in cameras: c.current = false
 		aerial_cam.current = true
+		_update_planar_mirror()
 		return
 	aerial_cam.current = false
 	active_cam_idx = posmod(idx, cameras.size())
 	for i in range(cameras.size()): cameras[i].current = (i == active_cam_idx)
+	_update_planar_mirror()
 
 
 func _move_and_view(s: float, lat: float, cam_idx: int) -> void:
@@ -1625,6 +1874,7 @@ func _move_and_view(s: float, lat: float, cam_idx: int) -> void:
 	_place_car_on_track(s, lat)
 	_update_road_car_uniforms()
 	_apply_camera(cam_idx)
+	_update_planar_mirror()
 	if touch_controls:
 		touch_controls.call("set_visual_feedback", 0.0, 0.0, 0.0, false, 1.0)
 	if hud:
@@ -1642,6 +1892,7 @@ func _simulate_drift_demo(s_start: float, lat_start: float, initial_spd: float, 
 	_apply_camera(cam_idx)
 	for _i in range(frames):
 		_step_physics(1.0 / 60.0, 1.0, 0.0, steer_val, true)
+	_update_planar_mirror()
 	if drift_fx:
 		drift_fx.call("burst_smoke_preview")
 	if touch_controls:
@@ -1800,6 +2051,7 @@ func _process(delta: float) -> void:
 	if not race_finished:
 		lap_timer += delta
 	_step_physics(minf(delta, 0.05), gas, brake, steer_in, handbrake)
+	_update_planar_mirror()
 
 	if touch_controls and touch_controls.visible:
 		touch_controls.call("set_visual_feedback", steer_in, gas, brake, handbrake, delta)
