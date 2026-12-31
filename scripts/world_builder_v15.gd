@@ -82,6 +82,8 @@ func _ready() -> void:
 			active_car = "ferrari"
 		elif a == "--car=porsche":
 			active_car = "porsche"
+		elif a == "--car=superbird":
+			active_car = "superbird"
 	if mobile_4gb_mode or OS.has_feature("mobile") or DisplayServer.is_touchscreen_available():
 		show_touch_controls = true
 	print("APEX_PASS_V18_MODE: ", "MOBILE_4GB (GL Compatibility / Planar Mirror)" if mobile_4gb_mode else "ULTRA (Forward+ Vulkan / Planar Mirror)", " | CAR: ", active_car.to_upper())
@@ -1490,6 +1492,8 @@ func _build_active_car() -> void:
 			car_tilt_pivot.add_child(mi)
 	if active_car == "porsche":
 		_build_porsche()
+	elif active_car == "superbird":
+		_build_superbird()
 	else:
 		_build_ferrari()
 	if car_body != null and car_body.get_parent() == car_root:
@@ -1676,6 +1680,175 @@ func _build_porsche() -> void:
 	car_root.add_child(car_body)
 
 
+func _upgrade_superbird_materials(node: Node, mats: Dictionary) -> void:
+	if node is MeshInstance3D and node.mesh != null:
+		var m: Mesh = node.mesh
+		for s in range(m.get_surface_count()):
+			var sm: Material = m.surface_get_material(s)
+			var mname: String = sm.resource_name if sm else ""
+			if "Superbird_Paint_PettyBlue" in mname: node.set_surface_override_material(s, mats["paint"])
+			elif "Superbird_Vinyl_Roof" in mname: node.set_surface_override_material(s, mats["vinyl_roof"])
+			elif "Superbird_Chrome" in mname: node.set_surface_override_material(s, mats["chrome"])
+			elif "Superbird_Rallye_Argent" in mname: node.set_surface_override_material(s, mats["argent"])
+			elif "Superbird_Satin_Black" in mname: node.set_surface_override_material(s, mats["scoop_black"])
+			elif "Superbird_Rubber_Trim" in mname: node.set_surface_override_material(s, mats["rubber_trim"])
+			elif "Superbird_Seam_Dark" in mname: node.set_surface_override_material(s, mats["seam_dark"])
+			elif "Superbird_Window_Glass" in mname: node.set_surface_override_material(s, mats["window"])
+			elif "Superbird_TurnSignal_Clear" in mname: node.set_surface_override_material(s, mats["turn_clear"])
+			elif "Superbird_SideMarker_Amber" in mname: node.set_surface_override_material(s, mats["side_amber"])
+			elif "Superbird_SideMarker_Red" in mname: node.set_surface_override_material(s, mats["side_red"])
+			elif "Superbird_Reverse_Lens" in mname: node.set_surface_override_material(s, mats["reverse"])
+			elif "Superbird_Tail_Panel" in mname: node.set_surface_override_material(s, mats["tail_panel"])
+			elif "Superbird_Taillight_Ruby" in mname: node.set_surface_override_material(s, mats["taillight"])
+			elif "Superbird_Nose_Grille" in mname: node.set_surface_override_material(s, mats["nose_grille"])
+			elif "Superbird_Plymouth_Decal" in mname: node.set_surface_override_material(s, mats["plymouth_decal"])
+			elif "Superbird_Wing_Decal" in mname: node.set_surface_override_material(s, mats["wing_decal"])
+			elif "Superbird_Plate" in mname: node.set_surface_override_material(s, mats["plate"])
+			elif "Superbird_Tire_Sidewall" in mname: node.set_surface_override_material(s, mats["tire_sidewall"])
+			elif "Superbird_Tire_Tread" in mname: node.set_surface_override_material(s, mats["tire_tread"])
+			elif "Superbird_Interior_Vinyl" in mname: node.set_surface_override_material(s, mats["int_vinyl"])
+			elif "Superbird_Interior_Wood" in mname: node.set_surface_override_material(s, mats["int_wood"])
+			elif "Superbird_Interior_Dash" in mname: node.set_surface_override_material(s, mats["int_dash"])
+			elif "Superbird_Exhaust_Soot" in mname: node.set_surface_override_material(s, mats["soot"])
+	for ch in node.get_children():
+		_upgrade_superbird_materials(ch, mats)
+
+
+func _build_superbird() -> void:
+	var paint_mat := ShaderMaterial.new()
+	paint_mat.shader = load("res://shaders/car_paint_superbird_blue.gdshader")
+	paint_mat.set_shader_parameter("rain_normal", load(_tex_path("res://assets/textures_v12/rain_droplets_normal.png", "res://assets/textures_mobile/rain_droplets_normal.png")))
+	paint_mat.set_shader_parameter("rain_mask", load(_tex_path("res://assets/textures_v12/rain_droplets_mask.png", "res://assets/textures_mobile/rain_droplets_mask.png")))
+
+	var vinyl_roof := StandardMaterial3D.new()
+	vinyl_roof.albedo_color = Color(0.036, 0.038, 0.044)
+	vinyl_roof.normal_enabled = true
+	vinyl_roof.normal_texture = load("res://assets/textures_superbird/superbird_vinyl_roof_normal.png")
+	vinyl_roof.normal_scale = 1.15
+	vinyl_roof.roughness_texture = load("res://assets/textures_superbird/superbird_vinyl_roof_rough.png")
+	vinyl_roof.roughness = 0.68; vinyl_roof.metallic = 0.05; vinyl_roof.uv1_scale = Vector3(9.0, 9.0, 1.0)
+
+	var chrome_mat := StandardMaterial3D.new()
+	chrome_mat.albedo_color = Color(0.95, 0.96, 0.98); chrome_mat.metallic = 0.96; chrome_mat.roughness = 0.075
+	chrome_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var argent := StandardMaterial3D.new()
+	argent.albedo_color = Color(0.68, 0.70, 0.74); argent.metallic = 0.78; argent.roughness = 0.28
+	argent.clearcoat_enabled = true; argent.clearcoat = 0.55; argent.clearcoat_roughness = 0.12
+
+	var scoop_black := StandardMaterial3D.new()
+	scoop_black.albedo_color = Color(0.022, 0.024, 0.028); scoop_black.metallic = 0.12; scoop_black.roughness = 0.34
+	scoop_black.clearcoat_enabled = true; scoop_black.clearcoat = 0.38; scoop_black.clearcoat_roughness = 0.22
+
+	var rubber_trim := StandardMaterial3D.new()
+	rubber_trim.albedo_color = Color(0.018, 0.019, 0.022); rubber_trim.roughness = 0.74
+
+	var seam_dark := StandardMaterial3D.new()
+	seam_dark.albedo_color = Color(0.008, 0.009, 0.011); seam_dark.roughness = 0.94
+
+	var window_mat := StandardMaterial3D.new()
+	window_mat.albedo_color = Color(0.04, 0.068, 0.082, 0.44); window_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	window_mat.normal_enabled = true
+	window_mat.normal_texture = load(_tex_path("res://assets/textures_v12/rain_droplets_normal.png", "res://assets/textures_mobile/rain_droplets_normal.png"))
+	window_mat.normal_scale = 0.22; window_mat.uv1_scale = Vector3(3.5, 3.5, 3.5)
+	window_mat.metallic = 0.40; window_mat.roughness = 0.022
+	window_mat.clearcoat_enabled = true; window_mat.clearcoat = 1.0; window_mat.clearcoat_roughness = 0.01
+
+	var turn_clear := StandardMaterial3D.new()
+	turn_clear.albedo_color = Color(0.96, 0.93, 0.85); turn_clear.emission_enabled = true
+	turn_clear.emission = Color(1.0, 0.86, 0.56); turn_clear.emission_energy_multiplier = 2.6; turn_clear.roughness = 0.08
+
+	var side_amber := StandardMaterial3D.new()
+	side_amber.albedo_color = Color(0.94, 0.36, 0.02); side_amber.emission_enabled = true
+	side_amber.emission = Color(1.0, 0.42, 0.04); side_amber.emission_energy_multiplier = 1.8; side_amber.roughness = 0.12
+
+	var side_red := StandardMaterial3D.new()
+	side_red.albedo_color = Color(0.78, 0.03, 0.04); side_red.emission_enabled = true
+	side_red.emission = Color(0.98, 0.06, 0.06); side_red.emission_energy_multiplier = 2.0; side_red.roughness = 0.12
+
+	var reverse_l := StandardMaterial3D.new()
+	reverse_l.albedo_color = Color(0.88, 0.90, 0.94); reverse_l.metallic = 0.32; reverse_l.roughness = 0.08
+	reverse_l.clearcoat_enabled = true; reverse_l.clearcoat = 1.0
+
+	var tail_panel := StandardMaterial3D.new()
+	tail_panel.albedo_texture = load("res://assets/textures_superbird/superbird_tail_plymouth.png")
+	tail_panel.metallic = 0.36; tail_panel.roughness = 0.38
+
+	var taillight := StandardMaterial3D.new()
+	taillight.albedo_texture = load("res://assets/textures_superbird/superbird_taillight_albedo.png")
+	taillight.emission_enabled = true
+	taillight.emission_texture = load("res://assets/textures_superbird/superbird_taillight_emissive.png")
+	taillight.emission_energy_multiplier = 3.4
+	taillight.roughness = 0.06; taillight.clearcoat_enabled = true; taillight.clearcoat = 1.0
+
+	var nose_grille := StandardMaterial3D.new()
+	nose_grille.albedo_texture = load("res://assets/textures_superbird/superbird_nose_grille.png")
+	nose_grille.metallic = 0.72; nose_grille.roughness = 0.24
+
+	var plymouth_decal := StandardMaterial3D.new()
+	plymouth_decal.albedo_texture = load("res://assets/textures_superbird/superbird_plymouth_decal.png")
+	plymouth_decal.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	plymouth_decal.alpha_scissor_threshold = 0.35
+	plymouth_decal.roughness = 0.16; plymouth_decal.clearcoat_enabled = true; plymouth_decal.clearcoat = 0.95
+	plymouth_decal.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var wing_decal := StandardMaterial3D.new()
+	wing_decal.albedo_texture = load("res://assets/textures_superbird/superbird_wing_decal.png")
+	wing_decal.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	wing_decal.alpha_scissor_threshold = 0.35
+	wing_decal.roughness = 0.16; wing_decal.clearcoat_enabled = true; wing_decal.clearcoat = 0.95
+	wing_decal.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var plate_mat := StandardMaterial3D.new()
+	plate_mat.albedo_texture = load("res://assets/textures_superbird/superbird_plate_apex70.png")
+	plate_mat.normal_enabled = true
+	plate_mat.normal_texture = load("res://assets/textures_superbird/superbird_plate_apex70_normal.png")
+	plate_mat.normal_scale = 1.3; plate_mat.metallic = 0.34; plate_mat.roughness = 0.24
+	plate_mat.clearcoat_enabled = true; plate_mat.clearcoat = 0.55
+
+	var tire_sw := StandardMaterial3D.new()
+	tire_sw.albedo_texture = load("res://assets/textures_superbird/superbird_tire_sidewall_albedo.png")
+	tire_sw.normal_enabled = true
+	tire_sw.normal_texture = load("res://assets/textures_superbird/superbird_tire_sidewall_normal.png")
+	tire_sw.normal_scale = 1.4; tire_sw.roughness = 0.84; tire_sw.metallic = 0.0; tire_sw.metallic_specular = 0.22
+
+	var tire_tr := StandardMaterial3D.new()
+	tire_tr.albedo_texture = load("res://assets/textures_superbird/superbird_tire_tread_albedo.png")
+	tire_tr.normal_enabled = true
+	tire_tr.normal_texture = load("res://assets/textures_superbird/superbird_tire_tread_normal.png")
+	tire_tr.normal_scale = 1.6; tire_tr.roughness = 0.80; tire_tr.metallic = 0.0; tire_tr.metallic_specular = 0.22
+	tire_tr.uv1_scale = Vector3(1.0, 5.0, 1.0)
+
+	var int_vinyl := StandardMaterial3D.new()
+	int_vinyl.albedo_color = Color(0.024, 0.026, 0.030); int_vinyl.roughness = 0.48
+
+	var int_wood := StandardMaterial3D.new()
+	int_wood.albedo_texture = load("res://assets/textures_superbird/superbird_woodgrain.png")
+	int_wood.roughness = 0.22; int_wood.clearcoat_enabled = true; int_wood.clearcoat = 0.78
+
+	var int_dash := StandardMaterial3D.new()
+	int_dash.albedo_texture = load("res://assets/textures_superbird/superbird_dash_gauges.png")
+	int_dash.roughness = 0.35
+
+	var soot := StandardMaterial3D.new()
+	soot.albedo_color = Color(0.007, 0.007, 0.009); soot.roughness = 0.96
+
+	var mats := {
+		"paint": paint_mat, "vinyl_roof": vinyl_roof, "chrome": chrome_mat,
+		"argent": argent, "scoop_black": scoop_black, "rubber_trim": rubber_trim,
+		"seam_dark": seam_dark, "window": window_mat, "turn_clear": turn_clear,
+		"side_amber": side_amber, "side_red": side_red, "reverse": reverse_l,
+		"tail_panel": tail_panel, "taillight": taillight, "nose_grille": nose_grille,
+		"plymouth_decal": plymouth_decal, "wing_decal": wing_decal, "plate": plate_mat,
+		"tire_sidewall": tire_sw, "tire_tread": tire_tr, "int_vinyl": int_vinyl,
+		"int_wood": int_wood, "int_dash": int_dash, "soot": soot,
+	}
+	var car_path := "res://assets/models_mobile/superbird_mobile_lod.glb" if mobile_4gb_mode else "res://assets/models_superbird/superbird_hero.glb"
+	car_body = (load(car_path) as PackedScene).instantiate()
+	_upgrade_superbird_materials(car_body, mats)
+	car_root.add_child(car_body)
+
+
 func _build_ferrari() -> void:
 	if car_root == null:
 		car_root = Node3D.new(); car_root.name = "HeroCar"; add_child(car_root)
@@ -1769,6 +1942,8 @@ func _build_touch_controls() -> void:
 
 
 func _car_label() -> String:
+	if active_car == "superbird":
+		return "PLYMOUTH SUPERBIRD"
 	return "PORSCHE 911 4S" if active_car == "porsche" else "FERRARI 458 SPIDER"
 
 
@@ -1926,7 +2101,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_7: _apply_camera(99)
 			KEY_C: _apply_camera(active_cam_idx + 1)
 			KEY_V:
-				active_car = "ferrari" if active_car == "porsche" else "porsche"
+				if active_car == "porsche":
+					active_car = "ferrari"
+				elif active_car == "ferrari":
+					active_car = "superbird"
+				else:
+					active_car = "porsche"
 				print("SWITCHED CAR TO: ", active_car.to_upper())
 				_build_active_car()
 			KEY_T:
@@ -1941,11 +2121,12 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _step_physics(delta: float, gas: float, brake: float, steer_in: float, handbrake: bool) -> void:
-	# Realistic arcade-sim AWD (Porsche 911 4S) vs RWD (Ferrari 458 Spider) drift physics!
+	# Realistic arcade-sim AWD (Porsche 911 4S) vs RWD (Ferrari 458 Spider) vs 426 Hemi aero muscle (Superbird)!
 	var is_awd := active_car == "porsche"
-	var accel := 34.0 if is_awd else 31.0
-	var max_spd := 73.0 if is_awd else 78.0
-	var max_drift_rad := deg_to_rad(32.0 if is_awd else 38.0)
+	var is_bird := active_car == "superbird"
+	var accel := 34.0 if is_awd else (32.5 if is_bird else 31.0)
+	var max_spd := 73.0 if is_awd else (86.0 if is_bird else 78.0)
+	var max_drift_rad := deg_to_rad(32.0 if is_awd else (42.0 if is_bird else 38.0))
 
 	var throttle := gas - brake
 	if throttle > 0.01:
