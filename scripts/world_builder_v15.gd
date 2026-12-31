@@ -53,6 +53,12 @@ var car_yaw_rate := 0.0
 var car_body_roll := 0.0
 var car_body_pitch := 0.0
 var car_slip := 0.0
+var car_steer_angle := 0.0
+var car_gear := 1
+var car_shift_timer := 0.0
+var car_wheel_spin := 0.0
+var car_wheel_nodes: Dictionary = {}
+var auto_gas_enabled := false
 var show_touch_controls := false
 var demo_physics_mode := false
 var cur_lap := 1
@@ -84,6 +90,14 @@ func _ready() -> void:
 			active_car = "porsche"
 		elif a == "--car=superbird":
 			active_car = "superbird"
+		elif a == "--car=m4":
+			active_car = "m4"
+		elif a == "--car=db12":
+			active_car = "db12"
+		elif a == "--car=corvette":
+			active_car = "corvette"
+		elif a == "--car=sc18":
+			active_car = "sc18"
 	if mobile_4gb_mode or OS.has_feature("mobile") or DisplayServer.is_touchscreen_available():
 		show_touch_controls = true
 	print("APEX_PASS_V18_MODE: ", "MOBILE_4GB (GL Compatibility / Planar Mirror)" if mobile_4gb_mode else "ULTRA (Forward+ Vulkan / Planar Mirror)", " | CAR: ", active_car.to_upper())
@@ -1470,6 +1484,7 @@ func _upgrade_ferrari_materials(node: Node, mats: Dictionary) -> void:
 
 
 func _build_active_car() -> void:
+	car_wheel_nodes.clear()
 	if car_body != null and is_instance_valid(car_body):
 		car_body.queue_free()
 		car_body = null
@@ -1494,6 +1509,14 @@ func _build_active_car() -> void:
 		_build_porsche()
 	elif active_car == "superbird":
 		_build_superbird()
+	elif active_car == "m4":
+		_build_m4()
+	elif active_car == "db12":
+		_build_db12()
+	elif active_car == "corvette":
+		_build_corvette()
+	elif active_car == "sc18":
+		_build_sc18()
 	else:
 		_build_ferrari()
 	if car_body != null and car_body.get_parent() == car_root:
@@ -1678,6 +1701,7 @@ func _build_porsche() -> void:
 	car_body = (load(car_path) as PackedScene).instantiate()
 	_upgrade_porsche_materials(car_body, mats)
 	car_root.add_child(car_body)
+	_cache_car_wheels(car_body)
 
 
 func _upgrade_superbird_materials(node: Node, mats: Dictionary) -> void:
@@ -1755,8 +1779,11 @@ func _build_superbird() -> void:
 	window_mat.clearcoat_enabled = true; window_mat.clearcoat = 1.0; window_mat.clearcoat_roughness = 0.01
 
 	var turn_clear := StandardMaterial3D.new()
-	turn_clear.albedo_color = Color(0.96, 0.93, 0.85); turn_clear.emission_enabled = true
-	turn_clear.emission = Color(1.0, 0.86, 0.56); turn_clear.emission_energy_multiplier = 2.6; turn_clear.roughness = 0.08
+	turn_clear.albedo_texture = load("res://assets/textures_superbird/superbird_turnlamp_albedo.png")
+	turn_clear.emission_enabled = true
+	turn_clear.emission_texture = load("res://assets/textures_superbird/superbird_turnlamp_emissive.png")
+	turn_clear.emission_energy_multiplier = 2.2; turn_clear.roughness = 0.06
+	turn_clear.clearcoat_enabled = true; turn_clear.clearcoat = 1.0
 
 	var side_amber := StandardMaterial3D.new()
 	side_amber.albedo_color = Color(0.94, 0.36, 0.02); side_amber.emission_enabled = true
@@ -1847,6 +1874,486 @@ func _build_superbird() -> void:
 	car_body = (load(car_path) as PackedScene).instantiate()
 	_upgrade_superbird_materials(car_body, mats)
 	car_root.add_child(car_body)
+	_cache_car_wheels(car_body)
+
+
+func _upgrade_m4_materials(node: Node, rain_nrm: Texture2D) -> void:
+	if node is MeshInstance3D and node.mesh != null:
+		var m: Mesh = node.mesh
+		for s in range(m.get_surface_count()):
+			var sm: Material = m.surface_get_material(s)
+			if not (sm is StandardMaterial3D):
+				continue
+			var mat := sm as StandardMaterial3D
+			var mname: String = mat.resource_name
+			if "Mesheszx1Mtl" in mname:
+				# BMW Pearl Alpine White Metallic clearcoat (crisp wet showroom depth!)
+				mat.albedo_color = Color(0.84, 0.855, 0.875)
+				mat.metallic = 0.28; mat.roughness = 0.12
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.012
+			elif "Mesheslivery1Mtl" in mname:
+				# Wet clearcoat M Performance tricolor livery (PRESERVES embedded swatch texture!)
+				mat.metallic = 0.18; mat.roughness = 0.13
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.014
+			elif "Meshesbody151Mtl" in mname:
+				# Wet gloss 2x2 exposed carbon-fiber aero (PRESERVES embedded weave texture!)
+				mat.metallic = 0.28; mat.roughness = 0.20
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.016
+			elif "Meshesled111Mtl" in mname:
+				mat.albedo_color = Color(0.98, 0.99, 1.0)
+				mat.emission_enabled = true; mat.emission = Color(0.94, 0.98, 1.0); mat.emission_energy_multiplier = 7.5
+				mat.roughness = 0.05
+			elif "Meshesled11Mtl" in mname:
+				mat.emission_enabled = true; mat.emission = Color(0.95, 0.97, 1.0); mat.emission_energy_multiplier = 3.0
+			elif "Meshesredlight1Mtl" in mname:
+				mat.albedo_color = Color(0.68, 0.010, 0.010)
+				mat.emission_enabled = true; mat.emission = Color(1.0, 0.012, 0.008); mat.emission_energy_multiplier = 2.6
+				mat.roughness = 0.04; mat.clearcoat_enabled = true; mat.clearcoat = 1.0
+			elif "Meshesheadlight51Mtl" in mname:
+				mat.albedo_color = Color(0.04, 0.055, 0.07, 0.22)
+				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				mat.metallic = 0.08; mat.roughness = 0.012
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.005
+				mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			elif "Mesheswindows1Mtl" in mname:
+				mat.albedo_color = Color(0.012, 0.018, 0.024, 0.56)
+				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				if rain_nrm != null:
+					mat.normal_enabled = true; mat.normal_texture = rain_nrm
+					mat.normal_scale = 0.22; mat.uv1_scale = Vector3(3.5, 3.5, 3.5)
+				mat.metallic = 0.14; mat.roughness = 0.016
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.95; mat.clearcoat_roughness = 0.008
+			elif "Caliper1Mtl" in mname:
+				mat.albedo_color = Color(0.76, 0.54, 0.11)
+				mat.metallic = 0.90; mat.roughness = 0.17
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.02
+			elif "Meshesm8rim1Mtl" in mname:
+				mat.metallic = 0.76; mat.roughness = 0.18
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.85; mat.clearcoat_roughness = 0.04
+			elif "Meshesm8rim0011Mtl" in mname:
+				mat.metallic = 0.0; mat.roughness = 0.74
+			elif "Meshestail71Mtl" in mname:
+				mat.albedo_color = Color(0.68, 0.025, 0.022)
+				mat.metallic = 0.25; mat.roughness = 0.14
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.02
+				mat.emission_enabled = true; mat.emission = Color(0.85, 0.02, 0.015); mat.emission_energy_multiplier = 0.8
+			elif "Meshespiggrill1Mtl" in mname:
+				mat.metallic = 0.74; mat.roughness = 0.18
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.9
+			elif "Meshesblack151Mtl" in mname or "Meshesblack161Mtl" in mname or "Meshespillars1Mtl" in mname:
+				mat.albedo_color = Color(0.016, 0.018, 0.022)
+				mat.metallic = 0.18; mat.roughness = 0.08
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.015
+			elif "Meshesdash11Mtl" in mname and mat.albedo_texture != null:
+				mat.emission_enabled = true; mat.emission_texture = mat.albedo_texture
+				mat.emission_energy_multiplier = 1.8
+	for ch in node.get_children():
+		_upgrade_m4_materials(ch, rain_nrm)
+
+
+func _build_m4() -> void:
+	if car_root == null:
+		car_root = Node3D.new(); car_root.name = "HeroCar"; add_child(car_root)
+	var rain_nrm: Texture2D = load(_tex_path("res://assets/textures_v12/rain_droplets_normal.png", "res://assets/textures_mobile/rain_droplets_normal.png"))
+	var car_path := "res://assets/models_mobile/bmw_m4_mobile_lod.glb" if mobile_4gb_mode else "res://assets/models_m4/bmw_m4_hero.glb"
+	car_body = (load(car_path) as PackedScene).instantiate()
+	_upgrade_m4_materials(car_body, rain_nrm)
+	car_root.add_child(car_body)
+	_cache_car_wheels(car_body)
+
+
+func _upgrade_db12_materials(node: Node, paint_mat: ShaderMaterial, rain_nrm: Texture2D) -> void:
+	if node is MeshInstance3D and node.mesh != null:
+		var m: Mesh = node.mesh
+		for s in range(m.get_surface_count()):
+			var sm: Material = m.surface_get_material(s)
+			if not (sm is StandardMaterial3D):
+				continue
+			var mat := sm as StandardMaterial3D
+			var mname: String = mat.resource_name
+			if "Paint_Material1" in mname:
+				# Q by Aston Martin Iridescent Emerald Green metallic tri-coat flop + rain beads!
+				node.set_surface_override_material(s, paint_mat)
+			elif "Window_Material1" in mname:
+				mat.albedo_color = Color(0.006, 0.011, 0.015, 0.34)
+				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				if rain_nrm != null:
+					mat.normal_enabled = true; mat.normal_texture = rain_nrm
+					mat.normal_scale = 0.20; mat.uv1_scale = Vector3(3.5, 3.5, 3.5)
+				mat.metallic = 0.10; mat.roughness = 0.010
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.96; mat.clearcoat_roughness = 0.005
+				mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			elif mname == "light_glass":
+				mat.albedo_color = Color(0.04, 0.055, 0.07, 0.14)
+				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				mat.metallic = 0.06; mat.roughness = 0.008
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.004
+				mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			elif mname == "red_glass":
+				mat.albedo_color = Color(0.62, 0.008, 0.010, 0.28)
+				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				mat.metallic = 0.12; mat.roughness = 0.010
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.004
+				mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			elif "LightA_Material1" in mname:
+				mat.metallic = 0.55; mat.roughness = 0.04
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.008
+				if mat.emission_texture != null:
+					mat.emission_enabled = true; mat.emission_energy_multiplier = 5.5
+			elif "Carbon1_Material1" in mname:
+				mat.metallic = 0.34; mat.roughness = 0.14
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.010
+			elif "Coloured_Material1" in mname:
+				mat.metallic = 0.26; mat.roughness = 0.075
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.012
+			elif "Base_Material1" in mname:
+				mat.albedo_color = Color(0.018, 0.020, 0.023)
+				mat.metallic = 0.08; mat.roughness = 0.72
+			elif "BadgeA_Material1" in mname:
+				mat.metallic = 0.94; mat.roughness = 0.06
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.012
+			elif "ManufacturerPlateA_Material1" in mname:
+				mat.metallic = 0.18; mat.roughness = 0.20
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.75; mat.clearcoat_roughness = 0.04
+			elif "Wheel1A_3D_3DWheel1A_Material1" in mname:
+				mat.metallic = 0.68; mat.roughness = 0.38
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.16; mat.clearcoat_roughness = 0.16
+			elif "CalliperA_Zone_Material1" in mname:
+				mat.albedo_texture = null
+				mat.albedo_color = Color(0.48, 0.34, 0.16)
+				mat.metallic = 0.88; mat.roughness = 0.20
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.95; mat.clearcoat_roughness = 0.025
+			elif "CalliperBadgeA_Material1" in mname:
+				mat.metallic = 0.70; mat.roughness = 0.24
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.85; mat.clearcoat_roughness = 0.03
+			elif "InteriorColourZoneA_Material1" in mname or "InteriorTillingColourZoneA_Material1" in mname:
+				mat.albedo_color = Color(0.35, 0.140, 0.052)
+				mat.metallic = 0.0; mat.roughness = 0.45
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.08; mat.clearcoat_roughness = 0.35
+			elif "InteriorA_Material1" in mname:
+				mat.metallic = 0.10; mat.roughness = 0.36
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.22; mat.clearcoat_roughness = 0.14
+				if mat.emission_texture != null:
+					mat.emission_enabled = true; mat.emission_energy_multiplier = 2.4
+			elif "InteriorTillingA_Material1" in mname or mname == "int_Color":
+				mat.metallic = 0.05; mat.roughness = 0.52
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.05; mat.clearcoat_roughness = 0.40
+			elif "EngineA_Material1" in mname:
+				mat.metallic = 0.78; mat.roughness = 0.28
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.50; mat.clearcoat_roughness = 0.06
+			elif "GrilleAlpha" in mname:
+				mat.metallic = 0.74; mat.roughness = 0.24
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.70; mat.clearcoat_roughness = 0.035
+				mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			elif "GrilleNoAlpha" in mname:
+				mat.metallic = 0.88; mat.roughness = 0.22
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.82; mat.clearcoat_roughness = 0.025
+	for ch in node.get_children():
+		_upgrade_db12_materials(ch, paint_mat, rain_nrm)
+
+
+func _build_db12() -> void:
+	if car_root == null:
+		car_root = Node3D.new(); car_root.name = "HeroCar"; add_child(car_root)
+	var rain_nrm: Texture2D = load(_tex_path("res://assets/textures_v12/rain_droplets_normal.png", "res://assets/textures_mobile/rain_droplets_normal.png"))
+	var rain_mask: Texture2D = load(_tex_path("res://assets/textures_v12/rain_droplets_mask.png", "res://assets/textures_mobile/rain_droplets_mask.png"))
+	var paint_mat := ShaderMaterial.new()
+	paint_mat.shader = load("res://shaders/car_paint_aston_db12_green.gdshader")
+	paint_mat.set_shader_parameter("rain_normal", rain_nrm)
+	paint_mat.set_shader_parameter("rain_mask", rain_mask)
+	var car_path := "res://assets/models_mobile/aston_db12_mobile_lod.glb" if mobile_4gb_mode else "res://assets/models_db12/aston_db12_hero.glb"
+	car_body = (load(car_path) as PackedScene).instantiate()
+	_upgrade_db12_materials(car_body, paint_mat, rain_nrm)
+	car_root.add_child(car_body)
+	_cache_car_wheels(car_body)
+
+
+func _upgrade_corvette_materials(node: Node, paint_mat: ShaderMaterial, rain_nrm: Texture2D) -> void:
+	if node is MeshInstance3D and node.mesh != null:
+		var m: Mesh = node.mesh
+		for s in range(m.get_surface_count()):
+			var sm: Material = m.surface_get_material(s)
+			if not (sm is StandardMaterial3D):
+				continue
+			var mat := sm as StandardMaterial3D
+			var mname: String = mat.resource_name
+			if mname in ["Main_Decal", "Second_Decal"]:
+				# Liquid Ceramic Matrix Gray Metallic clearcoat + rain beads!
+				node.set_surface_override_material(s, paint_mat)
+			elif mname == "C8_RearBay_Bulkhead":
+				mat.albedo_color = Color(0.010, 0.011, 0.014)
+				mat.metallic = 0.20; mat.roughness = 0.58
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.12; mat.clearcoat_roughness = 0.25
+			elif mname == "C8_Plate_TextDark":
+				mat.albedo_color = Color(0.015, 0.018, 0.024)
+				mat.metallic = 0.45; mat.roughness = 0.18
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.80; mat.clearcoat_roughness = 0.03
+			elif mname == "wing_paint":
+				mat.albedo_texture = null
+				mat.albedo_color = Color(0.010, 0.011, 0.014)
+				mat.metallic = 0.18; mat.roughness = 0.15
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.96; mat.clearcoat_roughness = 0.012
+			elif mname in ["Carbon", "int_Carbon"]:
+				mat.metallic = 0.34; mat.roughness = 0.12
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.008
+			elif mname == "caliper_color":
+				mat.albedo_texture = null
+				mat.albedo_color = Color(0.72, 0.014, 0.016)
+				mat.metallic = 0.58; mat.roughness = 0.16
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.015
+			elif "CalliperBadge" in mname or "CallipersCalliperBa" in mname:
+				mat.metallic = 0.75; mat.roughness = 0.20
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.90; mat.clearcoat_roughness = 0.02
+			elif "CalliperGl" in mname or "CallipersCalliperGl" in mname:
+				mat.metallic = 0.68; mat.roughness = 0.22
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.95; mat.clearcoat_roughness = 0.02
+			elif mname == "rimFL_1SG1":
+				mat.albedo_color = Color(0.010, 0.011, 0.013)
+				mat.metallic = 0.90; mat.roughness = 0.10
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.95; mat.clearcoat_roughness = 0.02
+			elif mname == "rimFL_1SG3":
+				mat.albedo_color = Color(0.016, 0.017, 0.020)
+				mat.metallic = 0.88; mat.roughness = 0.20
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.88; mat.clearcoat_roughness = 0.03
+			elif mname == "rimFL_1SG7":
+				mat.metallic = 1.0; mat.roughness = 0.05
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.80; mat.clearcoat_roughness = 0.01
+			elif "TireBlur" in mname:
+				mat.metallic = 0.0; mat.roughness = 0.72
+				mat.clearcoat_enabled = false
+			elif "BrakeDisc" in mname:
+				mat.metallic = 0.86; mat.roughness = 0.26
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.25; mat.clearcoat_roughness = 0.12
+			elif mname in ["windows", "Int_glass"]:
+				mat.albedo_texture = null
+				mat.albedo_color = Color(0.008, 0.014, 0.020, 0.40)
+				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				if rain_nrm != null:
+					mat.normal_enabled = true; mat.normal_texture = rain_nrm
+					mat.normal_scale = 0.20; mat.uv1_scale = Vector3(3.5, 3.5, 3.5)
+				mat.metallic = 0.10; mat.roughness = 0.012
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.96; mat.clearcoat_roughness = 0.005
+				mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			elif mname == "glass_surr":
+				mat.albedo_texture = null
+				mat.albedo_color = Color(0.010, 0.012, 0.015)
+				mat.metallic = 0.18; mat.roughness = 0.06
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.010
+			elif mname == "Light_glass":
+				mat.albedo_color = Color(0.04, 0.055, 0.070, 0.14)
+				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				mat.metallic = 0.06; mat.roughness = 0.008
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.004
+				mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			elif mname == "red_glas":
+				mat.albedo_color = Color(0.74, 0.008, 0.010, 0.38)
+				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				mat.metallic = 0.12; mat.roughness = 0.010
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.004
+				mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			elif mname == "orange_glass":
+				mat.albedo_color = Color(0.76, 0.22, 0.01, 0.34)
+				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				mat.metallic = 0.08; mat.roughness = 0.012
+				mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			elif mname == "C8_Taillight_RubyLED":
+				mat.albedo_texture = null
+				mat.albedo_color = Color(0.18, 0.008, 0.010)
+				mat.metallic = 0.65; mat.roughness = 0.04
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.005
+				if mat.emission_texture != null:
+					mat.emission_enabled = true; mat.emission_energy_multiplier = 7.2
+			elif mname == "Light":
+				mat.metallic = 0.60; mat.roughness = 0.04
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.006
+				if mat.emission_texture != null:
+					mat.emission_enabled = true; mat.emission_energy_multiplier = 5.4
+			elif mname in ["CarP_Trim", "trim_plas_S", "Plas_S"]:
+				mat.albedo_color = Color(0.010, 0.012, 0.015)
+				mat.metallic = 0.22; mat.roughness = 0.075
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.012
+			elif mname in ["Plast_R", "chassis"]:
+				mat.albedo_texture = null
+				mat.albedo_color = Color(0.016, 0.018, 0.022)
+				mat.metallic = 0.14; mat.roughness = 0.62
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.08
+			elif mname in ["Alum_R", "AlumB_R", "niquel", "chrome_B_S"]:
+				mat.albedo_texture = null
+				mat.albedo_color = Color(0.065, 0.072, 0.082)
+				mat.metallic = 0.88; mat.roughness = 0.28
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.45; mat.clearcoat_roughness = 0.05
+			elif mname in ["grilla_c", "grilleB"]:
+				mat.metallic = 0.72; mat.roughness = 0.26
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.65; mat.clearcoat_roughness = 0.04
+				mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			elif mname in ["Badges", "Chorme_S"]:
+				mat.metallic = 0.96; mat.roughness = 0.05
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.01
+			elif mname == "mirror":
+				mat.albedo_color = Color(0.96, 0.97, 0.99)
+				mat.metallic = 1.0; mat.roughness = 0.01
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0
+			elif mname == "NFSphong6SG1":
+				mat.metallic = 1.0; mat.roughness = 0.06
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.75; mat.clearcoat_roughness = 0.015
+			elif mname == "NFSphong7SG1":
+				mat.albedo_color = Color(0.24, 0.28, 0.56)
+				mat.metallic = 1.0; mat.roughness = 0.14
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.85; mat.clearcoat_roughness = 0.025
+			elif mname == "Interior":
+				mat.metallic = 0.12; mat.roughness = 0.42
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.14; mat.clearcoat_roughness = 0.24
+				if mat.emission_texture != null:
+					mat.emission_enabled = true; mat.emission_energy_multiplier = 1.35
+			elif mname == "plate":
+				mat.albedo_color = Color(0.90, 0.91, 0.93)
+				mat.metallic = 0.16; mat.roughness = 0.22
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.65; mat.clearcoat_roughness = 0.04
+	for ch in node.get_children():
+		_upgrade_corvette_materials(ch, paint_mat, rain_nrm)
+
+
+func _build_corvette() -> void:
+	if car_root == null:
+		car_root = Node3D.new(); car_root.name = "HeroCar"; add_child(car_root)
+	var rain_nrm: Texture2D = load(_tex_path("res://assets/textures_v12/rain_droplets_normal.png", "res://assets/textures_mobile/rain_droplets_normal.png"))
+	var rain_mask: Texture2D = load(_tex_path("res://assets/textures_v12/rain_droplets_mask.png", "res://assets/textures_mobile/rain_droplets_mask.png"))
+	var paint_mat := ShaderMaterial.new()
+	paint_mat.shader = load("res://shaders/car_paint_corvette_white.gdshader")
+	paint_mat.set_shader_parameter("rain_normal", rain_nrm)
+	paint_mat.set_shader_parameter("rain_mask", rain_mask)
+	var car_path := "res://assets/models_mobile/corvette_c8_mobile_lod.glb" if mobile_4gb_mode else "res://assets/models_corvette/corvette_c8_hero.glb"
+	car_body = (load(car_path) as PackedScene).instantiate()
+	_upgrade_corvette_materials(car_body, paint_mat, rain_nrm)
+	car_root.add_child(car_body)
+	_cache_car_wheels(car_body)
+
+
+func _upgrade_sc18_materials(node: Node, rain_nrm: Texture2D, rain_mask: Texture2D) -> void:
+	if node is MeshInstance3D and node.mesh != null:
+		var m: Mesh = node.mesh
+		for s in range(m.get_surface_count()):
+			var sm: Material = m.surface_get_material(s)
+			if not (sm is StandardMaterial3D):
+				continue
+			var mat := sm as StandardMaterial3D
+			var mname: String = mat.resource_name
+			if mname == "OEMPaint":
+				# Preserve Grigio Daytona #63 Squadra Corse livery + metallic clearcoat & rain beads!
+				if mat.albedo_texture != null:
+					var pm := ShaderMaterial.new()
+					pm.shader = load("res://shaders/car_paint_sc18_grigio.gdshader")
+					pm.set_shader_parameter("albedo_tex", mat.albedo_texture)
+					pm.set_shader_parameter("rain_normal", rain_nrm)
+					pm.set_shader_parameter("rain_mask", rain_mask)
+					node.set_surface_override_material(s, pm)
+				else:
+					mat.metallic = 0.38; mat.roughness = 0.22
+					mat.clearcoat_enabled = true; mat.clearcoat = 0.78; mat.clearcoat_roughness = 0.045
+			elif mname == "Carbon1":
+				mat.metallic = 0.36; mat.roughness = 0.11
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.008
+			elif mname in ["Carbon1M", "Carbon2M"]:
+				mat.metallic = 0.22; mat.roughness = 0.30
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.32; mat.clearcoat_roughness = 0.18
+			elif mname == "Coloured":
+				mat.metallic = 0.32; mat.roughness = 0.12
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.012
+			elif mname == "Base":
+				mat.albedo_color = Color(0.014, 0.016, 0.020)
+				mat.metallic = 0.12; mat.roughness = 0.64
+			elif mname == "CaliperGlossPaint":
+				mat.albedo_texture = null
+				mat.albedo_color = Color(0.74, 0.014, 0.018)
+				mat.metallic = 0.58; mat.roughness = 0.15
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.012
+			elif mname == "CaliperGloss":
+				mat.metallic = 0.68; mat.roughness = 0.20
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.92; mat.clearcoat_roughness = 0.02
+			elif mname == "CaliperBadgeA":
+				mat.metallic = 0.80; mat.roughness = 0.18
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.90; mat.clearcoat_roughness = 0.02
+			elif mname == "Wheel1A":
+				mat.metallic = 0.58; mat.roughness = 0.34
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.22; mat.clearcoat_roughness = 0.14
+			elif mname == "GlassMtl":
+				mat.albedo_texture = null
+				mat.albedo_color = Color(0.005, 0.009, 0.014, 0.34)
+				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				if rain_nrm != null:
+					mat.normal_enabled = true; mat.normal_texture = rain_nrm
+					mat.normal_scale = 0.20; mat.uv1_scale = Vector3(3.5, 3.5, 3.5)
+				mat.metallic = 0.08; mat.roughness = 0.012
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.94; mat.clearcoat_roughness = 0.005
+				mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			elif mname == "SC18_Headlight_Glass":
+				mat.albedo_texture = null
+				mat.albedo_color = Color(0.04, 0.05, 0.068, 0.13)
+				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				mat.metallic = 0.06; mat.roughness = 0.006
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.003
+				mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			elif mname == "SC18_Taillight_Glass":
+				mat.albedo_texture = null
+				mat.albedo_color = Color(0.70, 0.008, 0.010, 0.28)
+				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				mat.metallic = 0.12; mat.roughness = 0.008
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.004
+				mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			elif mname == "GlassLivery":
+				mat.metallic = 0.08; mat.roughness = 0.06
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.85; mat.clearcoat_roughness = 0.015
+				mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			elif mname == "SC18_Headlight_LED":
+				mat.albedo_texture = null
+				mat.albedo_color = Color(0.85, 0.88, 0.92)
+				mat.metallic = 0.65; mat.roughness = 0.04
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.005
+				if mat.emission_texture != null:
+					mat.emission_enabled = true; mat.emission_energy_multiplier = 6.2
+			elif mname == "SC18_Taillight_RubyLED":
+				mat.albedo_texture = null
+				mat.albedo_color = Color(0.30, 0.008, 0.010)
+				mat.metallic = 0.60; mat.roughness = 0.04
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.005
+				if mat.emission_texture != null:
+					mat.emission_enabled = true; mat.emission_energy_multiplier = 12.5
+			elif mname == "LightA":
+				mat.metallic = 0.60; mat.roughness = 0.08
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.01
+			elif mname in ["Grille1A", "Grille2A"]:
+				mat.metallic = 0.74; mat.roughness = 0.24
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.65; mat.clearcoat_roughness = 0.035
+				mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			elif mname == "BadgeA":
+				mat.metallic = 0.95; mat.roughness = 0.05
+				mat.clearcoat_enabled = true; mat.clearcoat = 1.0; mat.clearcoat_roughness = 0.01
+			elif mname == "ManufacturerPlateA":
+				mat.metallic = 0.18; mat.roughness = 0.20
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.75; mat.clearcoat_roughness = 0.04
+			elif mname == "EngineA":
+				mat.metallic = 0.80; mat.roughness = 0.26
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.55; mat.clearcoat_roughness = 0.05
+			elif mname in ["InteriorColour1A", "InteriorColour2A", "InteriorTillingColourZoneA"]:
+				mat.metallic = 0.0; mat.roughness = 0.58
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.04; mat.clearcoat_roughness = 0.40
+			elif mname == "InteriorA":
+				mat.metallic = 0.12; mat.roughness = 0.40
+				mat.clearcoat_enabled = true; mat.clearcoat = 0.20; mat.clearcoat_roughness = 0.16
+	for ch in node.get_children():
+		_upgrade_sc18_materials(ch, rain_nrm, rain_mask)
+
+
+func _build_sc18() -> void:
+	if car_root == null:
+		car_root = Node3D.new(); car_root.name = "HeroCar"; add_child(car_root)
+	var rain_nrm: Texture2D = load(_tex_path("res://assets/textures_v12/rain_droplets_normal.png", "res://assets/textures_mobile/rain_droplets_normal.png"))
+	var rain_mask: Texture2D = load(_tex_path("res://assets/textures_v12/rain_droplets_mask.png", "res://assets/textures_mobile/rain_droplets_mask.png"))
+	var car_path := "res://assets/models_mobile/lamborghini_sc18_mobile_lod.glb" if mobile_4gb_mode else "res://assets/models_sc18/lamborghini_sc18_hero.glb"
+	car_body = (load(car_path) as PackedScene).instantiate()
+	_upgrade_sc18_materials(car_body, rain_nrm, rain_mask)
+	car_root.add_child(car_body)
+	_cache_car_wheels(car_body)
 
 
 func _build_ferrari() -> void:
@@ -1908,7 +2415,7 @@ func _build_ferrari() -> void:
 	var chrome_mat := StandardMaterial3D.new(); chrome_mat.albedo_color = Color(0.88, 0.90, 0.92); chrome_mat.metallic = 1.0; chrome_mat.roughness = 0.07
 	var dark_metal := StandardMaterial3D.new(); dark_metal.albedo_color = Color(0.14, 0.15, 0.16); dark_metal.metallic = 0.85; dark_metal.roughness = 0.30
 	var yellow_mat := StandardMaterial3D.new(); yellow_mat.albedo_color = Color(0.95, 0.78, 0.08); yellow_mat.roughness = 0.24; yellow_mat.clearcoat_enabled = true
-	var leather_tan := StandardMaterial3D.new(); leather_tan.albedo_color = Color(0.44, 0.21, 0.10); leather_tan.roughness = 0.58
+	var leather_tan := StandardMaterial3D.new(); leather_tan.albedo_color = Color(0.045, 0.048, 0.055); leather_tan.roughness = 0.62
 	var interior_dark := StandardMaterial3D.new(); interior_dark.albedo_color = Color(0.06, 0.065, 0.07); interior_dark.roughness = 0.76
 	var trim_black := StandardMaterial3D.new(); trim_black.albedo_color = Color(0.035, 0.038, 0.042); trim_black.roughness = 0.46
 
@@ -1925,6 +2432,7 @@ func _build_ferrari() -> void:
 	car_body = (load(car_path) as PackedScene).instantiate()
 	_upgrade_ferrari_materials(car_body, mats)
 	car_root.add_child(car_body)
+	_cache_car_wheels(car_body)
 
 
 func _build_drift_fx() -> void:
@@ -1944,6 +2452,14 @@ func _build_touch_controls() -> void:
 func _car_label() -> String:
 	if active_car == "superbird":
 		return "PLYMOUTH SUPERBIRD"
+	elif active_car == "m4":
+		return "BMW M4 COMPETITION"
+	elif active_car == "db12":
+		return "ASTON MARTIN DB12"
+	elif active_car == "corvette":
+		return "CORVETTE C8 GT3"
+	elif active_car == "sc18":
+		return "LAMBORGHINI SC18"
 	return "PORSCHE 911 4S" if active_car == "porsche" else "FERRARI 458 SPIDER"
 
 
@@ -1963,6 +2479,15 @@ func _set_controls_visible(vis: bool) -> void:
 	if hud: hud.call("set_controls_shown", vis)
 
 
+func _cache_car_wheels(root_node: Node) -> void:
+	car_wheel_nodes.clear()
+	if root_node == null: return
+	for key in ["FL", "FR", "RL", "RR"]:
+		var n := root_node.find_child("Wheel_" + key, true, false)
+		if n is Node3D:
+			car_wheel_nodes[key] = n
+
+
 func _reset_car_dynamics() -> void:
 	car_vel_lat = 0.0
 	car_drift_angle = 0.0
@@ -1970,6 +2495,9 @@ func _reset_car_dynamics() -> void:
 	car_body_roll = 0.0
 	car_body_pitch = 0.0
 	car_slip = 0.0
+	car_steer_angle = 0.0
+	car_gear = 1
+	car_shift_timer = 0.0
 	if car_tilt_pivot:
 		car_tilt_pivot.rotation = Vector3.ZERO
 
@@ -2105,12 +2633,25 @@ func _unhandled_input(event: InputEvent) -> void:
 					active_car = "ferrari"
 				elif active_car == "ferrari":
 					active_car = "superbird"
+				elif active_car == "superbird":
+					active_car = "m4"
+				elif active_car == "m4":
+					active_car = "db12"
+				elif active_car == "db12":
+					active_car = "corvette"
+				elif active_car == "corvette":
+					active_car = "sc18"
 				else:
 					active_car = "porsche"
 				print("SWITCHED CAR TO: ", active_car.to_upper())
 				_build_active_car()
 			KEY_T:
 				_set_controls_visible(not show_touch_controls)
+			KEY_G:
+				auto_gas_enabled = not auto_gas_enabled
+				if touch_controls:
+					touch_controls.call("set_auto_gas", auto_gas_enabled)
+				print("AUTO GAS: ", "ON" if auto_gas_enabled else "OFF")
 			KEY_H:
 				if hud: hud.visible = not hud.visible
 			KEY_R:
@@ -2120,56 +2661,102 @@ func _unhandled_input(event: InputEvent) -> void:
 				_place_car_on_track(18.0, 1.48); _update_road_car_uniforms()
 
 
-func _step_physics(delta: float, gas: float, brake: float, steer_in: float, handbrake: bool) -> void:
-	# Realistic arcade-sim AWD (Porsche 911 4S) vs RWD (Ferrari 458 Spider) vs 426 Hemi aero muscle (Superbird)!
-	var is_awd := active_car == "porsche"
+func _step_physics(delta: float, gas: float, brake: float, steer_in: float, _legacy_hb: bool = false) -> void:
+	# Realistic drivetrain, aero drag, weight-transfer & friction-circle tire physics (NO drift button!).
+	# Cars: Porsche 911 4S (7-spd AWD), Ferrari 458 Spider (7-spd RWD), Superbird (4-spd 426 Hemi), BMW M4 Comp (8-spd M xDrive), Aston Martin DB12 (8-spd RWD twin-turbo V8), Corvette C8 GT3 (8-spd DCT mid-engine V8 RWD), Lamborghini SC18 Alston (7-spd ISR V12 AWD)
+	var is_sc18 := active_car == "sc18"
+	var is_awd := active_car == "porsche" or active_car == "m4" or is_sc18
 	var is_bird := active_car == "superbird"
-	var accel := 34.0 if is_awd else (32.5 if is_bird else 31.0)
-	var max_spd := 73.0 if is_awd else (86.0 if is_bird else 78.0)
-	var max_drift_rad := deg_to_rad(32.0 if is_awd else (42.0 if is_bird else 38.0))
+	var is_m4 := active_car == "m4"
+	var is_db12 := active_car == "db12"
+	var is_c8 := active_car == "corvette"
+	var max_spd := 98.6 if is_sc18 else (86.7 if is_c8 else (90.3 if is_db12 else (80.5 if is_m4 else (73.0 if is_awd else (86.0 if is_bird else 78.0)))))
+	var base_accel := 17.4 if is_sc18 else (16.0 if is_c8 else (15.2 if is_db12 else (15.6 if is_m4 else (14.8 if is_awd else (13.4 if is_bird else 14.2)))))
+	var drag_k := (base_accel * 0.42) / (max_spd * max_spd)
+	var num_gears := 7 if is_sc18 else (8 if (is_m4 or is_db12 or is_c8) else (4 if is_bird else 7))
+	var shift_dur := 0.055 if is_sc18 else (0.065 if is_c8 else (0.085 if is_db12 else (0.075 if is_m4 else (0.14 if is_bird else 0.09))))
+	var max_slip_rad := deg_to_rad(34.0 if is_sc18 else (37.0 if is_c8 else (36.0 if is_db12 else (33.0 if is_m4 else (28.0 if is_awd else (38.0 if is_bird else 35.0))))))
 
-	var throttle := gas - brake
-	if throttle > 0.01:
-		car_speed = minf(car_speed + gas * accel * delta, max_spd)
-	elif brake > 0.01:
-		if car_speed > 2.0:
-			car_speed = maxf(car_speed - brake * 42.0 * delta, 0.0)
-		else:
-			car_speed = maxf(car_speed - brake * 16.0 * delta, -12.0)
-	else:
-		car_speed = move_toward(car_speed, 0.0, 7.5 * delta)
-
-	if handbrake and car_speed > 6.0:
-		car_speed = move_toward(car_speed, 0.0, 9.0 * delta)
-
+	# 1. Real steering rack with speed-sensitive damping & caster self-centering return
 	var spd_abs := absf(car_speed)
-	var spd_fac := clampf(spd_abs / 18.0, 0.0, 1.0)
+	var steer_spd_scale := lerpf(1.0, 0.52, clampf(spd_abs / max_spd, 0.0, 1.0))
+	var steer_rate := (5.8 if absf(steer_in) > 0.04 else 6.8) # slightly quicker self-centering return
+	car_steer_angle = lerpf(car_steer_angle, steer_in * steer_spd_scale, clampf(delta * steer_rate, 0.0, 1.0))
+
+	# 2. Automatic transmission & engine torque curve w/ brief upshift torque cut
+	var target_gear := clampi(int((spd_abs / max_spd) * float(num_gears)) + 1, 1, num_gears)
+	if car_speed > 2.0 and target_gear > car_gear:
+		car_gear = target_gear
+		car_shift_timer = shift_dur
+	elif target_gear < car_gear:
+		car_gear = target_gear
+	if car_shift_timer > 0.0:
+		car_shift_timer = maxf(0.0, car_shift_timer - delta)
+
+	# 3. Longitudinal forces: engine torque, aero drag, rolling resistance, engine braking & hydraulic brakes
+	var spd_ratio := clampf(spd_abs / max_spd, 0.0, 1.05)
+	var gear_torque := lerpf(1.12, 0.42, clampf(float(car_gear - 1) / float(maxi(1, num_gears - 1)), 0.0, 1.0))
+	if car_shift_timer > 0.0:
+		gear_torque *= 0.18 # authentic brief shift dip!
+	var drive_force := gas * base_accel * gear_torque * (1.0 - 0.18 * spd_ratio)
+	var aero_drag := drag_k * car_speed * spd_abs
+	var rolling_res := 0.85 * signf(car_speed) if spd_abs > 0.2 else 0.0
+	var engine_brake := 2.6 * signf(car_speed) if (gas < 0.05 and brake < 0.05 and spd_abs > 0.4) else 0.0
+
+	if brake > 0.02:
+		if car_speed > 1.2:
+			# Progressive hydraulic braking (stronger at high speed w/ slight aero assist)
+			var brake_dec := brake * (21.5 + 0.08 * spd_abs)
+			car_speed = maxf(0.0, car_speed - (brake_dec + aero_drag) * delta)
+		else:
+			# Smooth reverse gear once vehicle has come to rest
+			car_speed = maxf(-12.5, car_speed - brake * 8.5 * delta)
+	elif gas > 0.02:
+		car_speed = clampf(car_speed + (drive_force - aero_drag - rolling_res) * delta, -12.5, max_spd)
+	else:
+		car_speed = move_toward(car_speed, 0.0, (absf(aero_drag) + absf(rolling_res) + absf(engine_brake)) * delta)
+
+	# 4. Natural tire friction-circle & weight-transfer oversteer (trail-braking + power-out)
+	var spd_fac := clampf(spd_abs / 16.0, 0.0, 1.0)
 	var cur_idx := int(_sample_idx(car_s).x)
 	var road_c := loop_curv[cur_idx]
+	var cent_acc := -road_c * car_speed * car_speed
+	var steer_turn_force := car_steer_angle * clampf(spd_abs * 0.24, 0.0, 9.2)
+	var grip_limit := 11.2 if is_awd else (9.2 if is_bird else 10.2)
+	# Trail-braking shifts load off rear tires; heavy RWD throttle also loosens rear traction!
+	var rear_unload := brake * 0.34 + (gas * (0.08 if is_awd else 0.28) * clampf(absf(car_steer_angle) * 1.4, 0.0, 1.0))
+	var eff_grip := maxf(0.45, 1.0 - rear_unload)
+	var lat_demand := absf(cent_acc * 0.14 + steer_turn_force) / (grip_limit * eff_grip)
+	var oversteer_excess := clampf((lat_demand - 0.82) * 1.35, 0.0, 1.0)
 
-	# Break rear grip naturally via handbrake OR high-speed sharp steering
-	var wants_drift := (handbrake and spd_abs > 10.0 and absf(steer_in) > 0.15) or (spd_abs > 26.0 and absf(steer_in) > 0.72 and brake > 0.1)
-	var target_slip_ang := -steer_in * (max_drift_rad if wants_drift else deg_to_rad(9.5)) * spd_fac
-	var yaw_resp := 4.4 if wants_drift else 6.8
-	car_drift_angle = lerpf(car_drift_angle, target_slip_ang, clampf(delta * yaw_resp, 0.0, 1.0))
+	# Natural tail angle from real slip (countersteering smoothly catches & reduces slip!)
+	var natural_slip := -car_steer_angle * (deg_to_rad(6.0) + max_slip_rad * oversteer_excess) * spd_fac
+	var yaw_resp := 3.6 if oversteer_excess > 0.2 else 6.4
+	car_drift_angle = lerpf(car_drift_angle, natural_slip, clampf(delta * yaw_resp, 0.0, 1.0))
 
-	# Lateral velocity combines steering direction + real centrifugal throw + drift tail slide
-	var steer_lat_target := steer_in * clampf(spd_abs * (0.24 if wants_drift else 0.17), 0.0, 8.8 if wants_drift else 6.4)
-	var cent_push := -road_c * car_speed * car_speed * (0.14 if is_awd else 0.18)
-	var lat_grip := 3.6 if wants_drift else 8.2
-	car_vel_lat = lerpf(car_vel_lat, steer_lat_target + clampf(cent_push, -5.0, 5.0), clampf(delta * lat_grip, 0.0, 1.0))
+	# Lateral motion follows real steering angle + centrifugal corner throw + slide momentum
+	var lat_target := steer_turn_force + clampf(cent_acc * (0.13 if is_awd else 0.16), -6.5, 6.5)
+	var lat_resp := lerpf(8.8, 3.2, oversteer_excess)
+	car_vel_lat = lerpf(car_vel_lat, lat_target, clampf(delta * lat_resp, 0.0, 1.0))
 
-	# Compute slip intensity (0..1) for skid marks, smoke, and HUD DRIFT flash
-	var raw_slip := absf(car_drift_angle) / maxf(0.01, max_drift_rad) * spd_fac
-	if handbrake and spd_abs > 10.0 and absf(steer_in) > 0.1:
-		raw_slip = maxf(raw_slip, 0.78)
-	car_slip = lerpf(car_slip, clampf(raw_slip, 0.0, 1.0), clampf(delta * 9.0, 0.0, 1.0))
+	# Slip intensity (0..1) drives skid marks & tire smoke purely from real tire breakaway!
+	var raw_slip := clampf(oversteer_excess * 0.92 + (absf(car_drift_angle) / maxf(0.01, max_slip_rad)) * 0.45, 0.0, 1.0) * spd_fac
+	car_slip = lerpf(car_slip, raw_slip, clampf(delta * 8.5, 0.0, 1.0))
 
-	# Weight transfer pitch (squat/dive) & cornering body roll
-	var target_pitch := clampf((gas * 0.018 - brake * 0.026) * (0.5 + 0.5 * spd_fac), -0.032, 0.022)
-	var target_roll := clampf(car_vel_lat * 0.011 + car_drift_angle * 0.045, -0.075, 0.075)
-	car_body_pitch = lerpf(car_body_pitch, target_pitch, clampf(delta * 7.5, 0.0, 1.0))
-	car_body_roll = lerpf(car_body_roll, target_roll, clampf(delta * 8.0, 0.0, 1.0))
+	# Weight transfer pitch (squat under throttle, nose dive under braking) & body roll
+	var target_pitch := clampf((gas * 0.020 * (1.0 - 0.5 * spd_ratio) - brake * 0.032) * (0.4 + 0.6 * spd_fac), -0.038, 0.024)
+	var target_roll := clampf(car_vel_lat * 0.012 + car_drift_angle * 0.048, -0.080, 0.080)
+	car_body_pitch = lerpf(car_body_pitch, target_pitch, clampf(delta * 7.8, 0.0, 1.0))
+	car_body_roll = lerpf(car_body_roll, target_roll, clampf(delta * 8.2, 0.0, 1.0))
+
+	# Physical wheel spin + front-wheel steering visual animation (for Superbird GLB!)
+	car_wheel_spin -= (car_speed / 0.340) * delta
+	var front_steer_rad := -car_steer_angle * deg_to_rad(28.0)
+	for wk in car_wheel_nodes.keys():
+		var wn: Node3D = car_wheel_nodes[wk]
+		if not is_instance_valid(wn): continue
+		var sy := front_steer_rad if (wk == "FL" or wk == "FR") else 0.0
+		wn.basis = Basis(Vector3.UP, sy) * Basis(Vector3.RIGHT, car_wheel_spin)
 
 	if spd_abs > 0.05 or absf(car_vel_lat) > 0.05:
 		var prev_s := car_s
@@ -2214,28 +2801,31 @@ func _step_physics(delta: float, gas: float, brake: float, steer_in: float, hand
 
 func _process(delta: float) -> void:
 	if demo_physics_mode: return
+	# Keep auto-gas toggle synced between touch button & G key
+	if touch_controls:
+		auto_gas_enabled = bool(touch_controls.get("auto_gas_enabled"))
+
 	var kb_gas := 1.0 if Input.is_action_pressed("ui_up") or Input.is_key_pressed(KEY_W) else 0.0
 	var kb_brake := 1.0 if Input.is_action_pressed("ui_down") or Input.is_key_pressed(KEY_S) else 0.0
 	var kb_steer := (1.0 if Input.is_action_pressed("ui_right") or Input.is_key_pressed(KEY_D) else 0.0) - (1.0 if Input.is_action_pressed("ui_left") or Input.is_key_pressed(KEY_A) else 0.0)
-	var kb_drift := Input.is_key_pressed(KEY_SPACE)
 
 	var tc_gas := float(touch_controls.get("gas_value")) if touch_controls and touch_controls.visible else 0.0
 	var tc_brake := float(touch_controls.get("brake_value")) if touch_controls and touch_controls.visible else 0.0
 	var tc_steer := float(touch_controls.get("steer_value")) if touch_controls and touch_controls.visible else 0.0
-	var tc_drift := bool(touch_controls.get("drift_pressed")) if touch_controls and touch_controls.visible else false
 
-	var gas := maxf(kb_gas, tc_gas)
 	var brake := maxf(kb_brake, tc_brake)
+	var raw_gas := maxf(kb_gas, tc_gas)
+	# Auto-gas locks throttle to 1.0 to hold top speed; pressing brake temporarily cuts gas like a real car!
+	var gas := 0.0 if brake > 0.06 else (1.0 if auto_gas_enabled else raw_gas)
 	var steer_in := clampf(kb_steer + tc_steer, -1.0, 1.0)
-	var handbrake := kb_drift or tc_drift
 
 	if not race_finished:
 		lap_timer += delta
-	_step_physics(minf(delta, 0.05), gas, brake, steer_in, handbrake)
+	_step_physics(minf(delta, 0.05), gas, brake, steer_in, false)
 	_update_planar_mirror()
 
 	if touch_controls and touch_controls.visible:
-		touch_controls.call("set_visual_feedback", steer_in, gas, brake, handbrake, delta)
+		touch_controls.call("set_visual_feedback", car_steer_angle, gas, brake, false, delta)
 	if hud:
 		var b := car_root.global_transform.basis
-		hud.call("update_state", cur_lap, TOTAL_LAPS, lap_timer, best_lap, car_speed, car_root.global_position, -b.z.normalized(), race_finished, _car_label(), car_slip > 0.32)
+		hud.call("update_state", cur_lap, TOTAL_LAPS, lap_timer, best_lap, car_speed, car_root.global_position, -b.z.normalized(), race_finished, _car_label(), car_slip > 0.34, auto_gas_enabled, car_gear)

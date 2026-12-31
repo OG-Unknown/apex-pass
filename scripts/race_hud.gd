@@ -119,8 +119,9 @@ func _ready() -> void:
 func set_controls_shown(shown: bool) -> void:
 	if not speed_panel: return
 	if shown:
+		# Stack cleanly above bottom-RIGHT steering wheel (128x128 at -150..-22)
 		speed_panel.offset_left = -186; speed_panel.offset_right = -24
-		speed_panel.offset_top = -208; speed_panel.offset_bottom = -138
+		speed_panel.offset_top = -238; speed_panel.offset_bottom = -168
 	else:
 		speed_panel.offset_left = -186; speed_panel.offset_right = -24
 		speed_panel.offset_top = -94; speed_panel.offset_bottom = -22
@@ -141,7 +142,7 @@ func set_track_loop(pts: Array[Vector3], total_len_m_in: float, is_mobile: bool)
 	if map_ctrl: map_ctrl.queue_redraw()
 
 
-func update_state(lap: int, tot: int, lap_t: float, best_t: float, spd_mps: float, pos3: Vector3, fwd3: Vector3, finished: bool, car_label: String = "", drift_active: bool = false) -> void:
+func update_state(lap: int, tot: int, lap_t: float, best_t: float, spd_mps: float, pos3: Vector3, fwd3: Vector3, finished: bool, car_label: String = "", drift_active: bool = false, auto_gas: bool = false, gear_override: int = 0) -> void:
 	cur_lap = lap; total_laps = tot; cur_time = lap_t; best_lap = best_t
 	cur_speed_kmh = absf(spd_mps) * 3.6
 	race_finished = finished
@@ -149,15 +150,17 @@ func update_state(lap: int, tot: int, lap_t: float, best_t: float, spd_mps: floa
 	car_fwd_2d = Vector2(fwd3.x, fwd3.z).normalized()
 	if cur_speed_kmh < 2.0: gear_lbl.text = "N"
 	elif spd_mps < -0.5: gear_lbl.text = "R"
+	elif gear_override > 0: gear_lbl.text = str(gear_override)
 	else: gear_lbl.text = str(clampi(int(cur_speed_kmh / 36.0) + 1, 1, 7))
-	gear_lbl.add_theme_color_override("font_color", Color(1.0, 0.42, 0.24) if drift_active else Color(0.98, 0.72, 0.24))
+	gear_lbl.add_theme_color_override("font_color", Color(1.0, 0.42, 0.24) if drift_active else (Color(0.32, 0.96, 0.68) if auto_gas else Color(0.98, 0.72, 0.24)))
 	speed_lbl.text = "%03d" % int(cur_speed_kmh)
 	lap_lbl.text = "FINISH!" if finished else ("LAP  %d / %d" % [mini(lap, tot), tot])
 	var b_str := "--:--.--" if best_t <= 0.0 else _fmt_time(best_t)
 	time_lbl.text = "%s   BEST %s" % [_fmt_time(lap_t), b_str]
 	if car_label != "":
 		var drift_tag := " • DRIFT" if drift_active else ""
-		mode_lbl.text = "%s • %.1f KM • %s%s" % [car_label, track_len_m / 1000.0, "MOBILE" if is_mobile_mode else "ULTRA", drift_tag]
+		var auto_tag := " • AUTO" if auto_gas else ""
+		mode_lbl.text = "%s • %.1f KM • %s%s%s" % [car_label, track_len_m / 1000.0, "MOBILE" if is_mobile_mode else "ULTRA", auto_tag, drift_tag]
 	if map_ctrl: map_ctrl.queue_redraw()
 
 

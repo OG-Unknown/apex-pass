@@ -9,8 +9,10 @@ renders*/
 *.log
 __pycache__/
 
-# Unimported CC0 source downloads
+# Unimported CC0 source downloads & Blender auto-backups / raw downloaded source caches
 assets/cc0/
+*.blend1
+assets/models_*/source/
 
 # OS files
 .DS_Store
