@@ -9,6 +9,7 @@ config/name="Apex Pass"
 config/description="Photorealistic wet alpine pass hypercar scene (Forward+ showcase)."
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.4", "Forward Plus")
+config/icon="res://icon.png"
 
 [display]
 
@@ -17,11 +18,14 @@ window/size/viewport_height=720
 window/size/mode=0
 window/vsync/vsync_mode=1
 window/stretch/mode="viewport"
+window/stretch/aspect="expand"
+window/handheld/orientation=4
 
 [rendering]
 
-renderer/rendering_method="forward_plus"
+renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
 anti_aliasing/quality/msaa_3d=2
 anti_aliasing/quality/screen_space_aa=1
 anti_aliasing/quality/use_debanding=true

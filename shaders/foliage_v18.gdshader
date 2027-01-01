@@ -17,6 +17,7 @@ uniform float roughness_base = 0.72;
 uniform float spec_base = 0.06;
 uniform float alpha_from_luma = 0.0;
 uniform float desaturate_flowers = 0.0;
+uniform float fast_mode = 0.0;
 
 varying float v_ao;
 varying float v_var;
@@ -51,6 +52,16 @@ void fragment() {
 	}
 	ALPHA = a;
 	ALPHA_SCISSOR_THRESHOLD = alpha_cutoff;
+
+	if (fast_mode > 0.5) {
+		// Natural muted PNW blue-spruce & olive shading + subtle cool sky bounce so shadow-side pines never crush black!
+		vec3 tint_f = mix(vec3(0.76, 0.84, 0.82), vec3(0.96, 0.96, 0.82), v_var * 0.65);
+		vec3 alb_f = tex.rgb * tint_mod * tint_f * mix(0.64, 1.12, v_ao);
+		ALBEDO = alb_f;
+		EMISSION = alb_f * mix(vec3(0.08, 0.13, 0.14), vec3(0.16, 0.22, 0.20), v_ao);
+		ROUGHNESS = 0.90;
+		SPECULAR = 0.03;
+	} else {
 
 	vec3 col = tex.rgb;
 	if (desaturate_flowers > 0.5) {
@@ -107,4 +118,5 @@ void fragment() {
 	// Very low dielectric specular kills bright sky-card silver glare completely!
 	SPECULAR = spec_base;
 	AO = (is_ground_plant > 0.5) ? mix(0.52, 1.0, arm_ao) : mix(0.36, 1.0, v_ao);
+	}
 }

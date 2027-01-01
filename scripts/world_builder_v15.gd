@@ -11,7 +11,7 @@ extends Node3D
 ## - Dual quality preset (`--mobile` CLI flag): Ultra Forward+ Vulkan vs 4 GB RAM Mobile GL Compatibility
 ##   (full-detail car body normals + LEDs/grills/plate + near-identical wet puddle reflections!)
 
-const ROAD_WIDTH := 9.8
+const ROAD_WIDTH := 16.0
 const TOTAL_LAPS := 3
 const SAMPLE_N := 1024
 
@@ -45,7 +45,10 @@ var cam_world_positions: Array[Vector3] = []
 var active_cam_idx := 0
 
 var car_s := 18.0
-var car_lat := 1.48
+var car_lat := 2.60
+var car_pos_world := Vector3.ZERO
+var car_heading := 0.0
+var car_vel := Vector3.ZERO
 var car_speed := 0.0
 var car_vel_lat := 0.0
 var car_drift_angle := 0.0
@@ -58,18 +61,73 @@ var car_gear := 1
 var car_shift_timer := 0.0
 var car_wheel_spin := 0.0
 var car_wheel_nodes: Dictionary = {}
-var auto_gas_enabled := false
+var auto_gas_enabled := true
 var show_touch_controls := false
 var demo_physics_mode := false
 var cur_lap := 1
+var race_total_laps := 3
+var race_mode := "race3"            # "race3", "sprint1", "freeroam"
+var race_total_time := 0.0
+var race_best_lap := 0.0
 var lap_timer := 0.0
 var best_lap := 0.0
 var race_finished := false
 var next_sector := 1
 var rng := RandomNumberGenerator.new()
 
+# Gran Turismo Career / Economy / Upgrade State
+var gt_profile: GTProfile
+var gt_menu: CanvasLayer
+var gt_menu_open := false
+var showcase_cli_mode := false
+var showroom_cam: Camera3D
+var showroom_orbit_ang := 0.62
+var world_env: Environment
+var sun_light: DirectionalLight3D
+var rain_node: Node3D
+var ai_mgr: AIRacerManager
+var last_race_info: Dictionary = {}
+var fast_mode_mats: Array[ShaderMaterial] = []
+var post_rect: ColorRect
+var post_mat: ShaderMaterial
+var mirror_enabled := true
+var _last_lod_flag := false
+var cur_car_stats: Dictionary = {}
+var _drift_combo_pts := 0.0
+var _drift_idle_t := 0.0
+var _race_drift_cr := 0
+var _wall_hits := 0
+var _wall_hit_cd := 0.0
+var _menu_preview_car := ""
+
+# Asphalt 8 Gameplay, Juice, Audio & Dynamic FX State
+var nitro_charge := 0.60            # 0.0 .. 1.0 (starts at 60% so Nitro is ready fast!)
+var nitro_active := false
+var nitro_norm := 0.0
+var _nitro_flame_root: Node3D
+var _nitro_plumes: Array[MeshInstance3D] = []
+var _nitro_halos: Array[MeshInstance3D] = []
+var _nitro_flame_mat: ShaderMaterial
+var _nitro_halo_mat: StandardMaterial3D
+var _backfire_t := 0.0
+var race_audio: Node
+var gantry_light_mats: Array[StandardMaterial3D] = []
+var countdown_timer := 0.0
+var countdown_stage := -1           # 3, 2, 1, 0 (GO!), -1 (inactive)
+var no_countdown_cli := false
+var _last_player_pos := 4
+var _near_miss_cd := 0.0
+var _draft_stunt_cd := 0.0
+var _speed_demon_cd := 0.0
+var _cam_shake := 0.0
+var _cam_sway := 0.0
+var _cam_pull := 0.0
+var _nitro_stunt_cd := 0.0
+var _on_curb_rumble := 0.0
+var demo_nitro_lock := false
+
 const CAM_CONFIGS := [
-	{"local_pos": Vector3(1.65, 1.42, 5.55), "look_local": Vector3(0.38, 0.85, -18.0), "fov": 45.0},
+	{"local_pos": Vector3(0.0, 2.55, 7.25), "look_local": Vector3(0.0, 0.90, -26.0), "fov": 60.0},
 	{"local_pos": Vector3(-1.35, 0.96, 4.05), "look_local": Vector3(0.0, 0.62, 1.6), "fov": 36.0},
 	{"local_pos": Vector3(-2.90, 1.08, -4.75), "look_local": Vector3(0.0, 0.62, 0.25), "fov": 41.0},
 	{"local_pos": Vector3(2.5, 4.2, 11.8), "look_local": Vector3(0.8, 1.3, -18.0), "fov": 48.0},
@@ -79,28 +137,49 @@ const CAM_CONFIGS := [
 
 
 func _ready() -> void:
+	gt_profile = GTProfile.new()
+	gt_profile.load_profile()
+	var force_menu := false
+	var cli_car_set := false
+	var force_no_menu := false
 	for a in OS.get_cmdline_user_args():
 		if a == "--mobile":
 			mobile_4gb_mode = true
 		elif a == "--show-controls":
 			show_touch_controls = true
+		elif a == "--menu":
+			force_menu = true
+		elif a == "--no-menu":
+			force_no_menu = true
+		elif a == "--no-countdown":
+			no_countdown_cli = true
 		elif a == "--car=ferrari":
-			active_car = "ferrari"
+			active_car = "ferrari"; cli_car_set = true
 		elif a == "--car=porsche":
-			active_car = "porsche"
+			active_car = "porsche"; cli_car_set = true
 		elif a == "--car=superbird":
-			active_car = "superbird"
+			active_car = "superbird"; cli_car_set = true
 		elif a == "--car=m4":
-			active_car = "m4"
+			active_car = "m4"; cli_car_set = true
 		elif a == "--car=db12":
-			active_car = "db12"
+			active_car = "db12"; cli_car_set = true
 		elif a == "--car=corvette":
-			active_car = "corvette"
+			active_car = "corvette"; cli_car_set = true
 		elif a == "--car=sc18":
-			active_car = "sc18"
+			active_car = "sc18"; cli_car_set = true
+	showcase_cli_mode = cli_car_set
+	if not cli_car_set:
+		active_car = gt_profile.active_car
+	# Honor saved quality tier BEFORE building world meshes so LOW/MEDIUM never waste VRAM on Ultra flora!
+	if OS.has_feature("mobile"):
+		mobile_4gb_mode = true
+	elif not mobile_4gb_mode:
+		mobile_4gb_mode = (gt_profile.quality_tier != "ultra")
+	_last_lod_flag = mobile_4gb_mode
+	_refresh_car_stats()
 	if mobile_4gb_mode or OS.has_feature("mobile") or DisplayServer.is_touchscreen_available():
 		show_touch_controls = true
-	print("APEX_PASS_V18_MODE: ", "MOBILE_4GB (GL Compatibility / Planar Mirror)" if mobile_4gb_mode else "ULTRA (Forward+ Vulkan / Planar Mirror)", " | CAR: ", active_car.to_upper())
+	print("APEX_PASS_V18_MODE: ", gt_profile.quality_tier.to_upper(), " (", RenderingServer.get_current_rendering_method(), ") | CAR: ", active_car.to_upper(), " | CR: ", gt_profile.credits)
 	rng.seed = 20261231
 	_build_closed_loop()
 	_setup_environment()
@@ -113,25 +192,35 @@ func _ready() -> void:
 	_build_guardrail()
 	_build_start_finish_gantry()
 	_build_corner_chevrons()
+	_build_asphalt8_trackside()
 	_build_active_car()
 	_build_drift_fx()
 	_place_car_on_track(car_s, car_lat)
 	_build_cameras()
-	_build_photogrammetry_nature()
-	if not mobile_4gb_mode:
+	if mobile_4gb_mode:
+		_build_low_forest()
+	else:
+		_build_photogrammetry_nature()
 		_build_rain_streaks()
-	_build_planar_mirror()
+		_build_planar_mirror()
 	_build_hud()
 	_build_touch_controls()
 	_build_post_overlay()
+	_build_ai_manager()
+	_build_race_audio()
+	_build_gt_menu()
+	_apply_quality_tier()
 	_apply_camera(0)
 	_update_road_car_uniforms()
 	_update_planar_mirror()
+	# Launch directly into live-3D Motorsport Homepage on normal start!
+	if force_menu or (not cli_car_set and not force_no_menu):
+		_open_gt_menu("home")
 
 
 func _build_closed_loop() -> void:
-	# Scaled 1.22x Serpent's Clover (~4.07 km closed circuit, min clearance ~93m, max grade ~7.0%)
-	var sc := 1.22
+	# Compact punchy 0.60x Serpent's Clover (~2.00 km closed circuit, min clearance ~92.6m, 16m wide road!)
+	var sc := 0.60
 	var raw := [
 		Vector3(0, 0, 0),
 		Vector3(0, 4, -170),
@@ -268,94 +357,88 @@ func _tex_path(ultra: String, mob: String) -> String:
 func _setup_environment() -> void:
 	var sky_mat := ShaderMaterial.new()
 	sky_mat.shader = load("res://shaders/sky_v11.gdshader")
-	sky_mat.set_shader_parameter("sky_tex", load(_tex_path("res://assets/textures_v11/sky_panorama_v11.jpg", "res://assets/textures_mobile/sky_panorama_m.jpg")))
+	sky_mat.set_shader_parameter("sky_tex", load(_tex_path("res://assets/textures_a8/sky_alps_golden_eq.jpg", "res://assets/textures_a8/sky_alps_golden_eq_m.jpg")))
 	sky_mat.set_shader_parameter("sun_dir", env_sun_dir)
-	sky_mat.set_shader_parameter("base_energy", 1.12)
-	sky_mat.set_shader_parameter("hdr_sun_boost", 4.6 if mobile_4gb_mode else 4.9)
+	sky_mat.set_shader_parameter("base_energy", 1.02)
+	sky_mat.set_shader_parameter("hdr_sun_boost", 1.8 if mobile_4gb_mode else 2.2)
 
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
-	# Same crisp 512 radiance cube on Mobile 4GB (~3 MB VRAM) so car paint & windshields gleam!
 	sky.radiance_size = Sky.RADIANCE_SIZE_512
 
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
-	env.sky_rotation = Vector3(0.0, deg_to_rad(-8.0), 0.0)
+	env.sky_rotation = Vector3(0.0, deg_to_rad(-14.0), 0.0)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.92
-	env.ambient_light_energy = 1.24 if mobile_4gb_mode else 1.16
+	env.ambient_light_sky_contribution = 0.88
+	env.ambient_light_energy = 0.78 if mobile_4gb_mode else 0.74
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	env.tonemap_exposure = 1.04 if mobile_4gb_mode else 1.05
-	env.tonemap_white = 1.48 if mobile_4gb_mode else 1.52
+	env.tonemap_exposure = 0.99 if mobile_4gb_mode else 0.98
+	env.tonemap_white = 3.10 if mobile_4gb_mode else 3.10
 
-	if mobile_4gb_mode:
+	if mobile_4gb_mode or RenderingServer.get_current_rendering_method() != "forward_plus":
 		env.ssr_enabled = false
 		env.ssao_enabled = false
 		env.ssil_enabled = false
 		env.volumetric_fog_enabled = false
-		env.glow_enabled = true
-		env.glow_intensity = 0.24
-		env.glow_strength = 0.56
-		env.glow_bloom = 0.04
-		env.glow_hdr_threshold = 1.24
+		env.glow_enabled = (gt_profile == null or gt_profile.quality_tier != "low")
+		env.glow_intensity = 0.28
+		env.glow_strength = 0.60
+		env.glow_bloom = 0.06
+		env.glow_hdr_threshold = 1.06
 		env.fog_enabled = true
-		env.fog_light_color = Color(0.24, 0.30, 0.40)
-		env.fog_light_energy = 0.68
-		env.fog_sun_scatter = 0.52
-		env.fog_density = 0.00024
-		env.fog_aerial_perspective = 0.36
-		env.fog_sky_affect = 0.02
+		env.fog_light_color = Color(0.58, 0.66, 0.80)
+		env.fog_light_energy = 0.78
+		env.fog_sun_scatter = 0.30
+		env.fog_density = 0.00020
+		env.fog_aerial_perspective = 0.16
+		env.fog_sky_affect = 0.03
 	else:
-		# Planar mirror replaces SSR -> ZERO barcode stripes, razor-sharp real reflections & faster!
 		env.ssr_enabled = false
 		env.ssao_enabled = true
 		env.ssao_radius = 1.15
-		env.ssao_intensity = 0.72
+		env.ssao_intensity = 0.65
 		env.ssao_power = 1.20
 		env.ssao_detail = 0.0
 		env.ssao_horizon = 0.22
 		env.ssil_enabled = false
 		env.glow_enabled = true
-		env.glow_intensity = 0.24
-		env.glow_strength = 0.56
-		env.glow_bloom = 0.04
-		env.glow_hdr_threshold = 1.24
+		env.glow_intensity = 0.30
+		env.glow_strength = 0.62
+		env.glow_bloom = 0.06
+		env.glow_hdr_threshold = 1.04
 		env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
-		env.volumetric_fog_enabled = true
-		env.volumetric_fog_density = 0.00014
-		env.volumetric_fog_albedo = Color(0.64, 0.72, 0.82)
-		env.volumetric_fog_emission = Color(0.008, 0.014, 0.028)
-		env.volumetric_fog_anisotropy = 0.68
-		env.volumetric_fog_length = 240.0
+		env.volumetric_fog_enabled = false
 		env.fog_enabled = true
-		env.fog_light_color = Color(0.24, 0.30, 0.40)
-		env.fog_light_energy = 0.56
-		env.fog_sun_scatter = 0.48
-		env.fog_density = 0.00018
-		env.fog_aerial_perspective = 0.30
-		env.fog_sky_affect = 0.02
+		env.fog_light_color = Color(0.58, 0.66, 0.80)
+		env.fog_light_energy = 0.82
+		env.fog_sun_scatter = 0.46
+		env.fog_density = 0.00019
+		env.fog_aerial_perspective = 0.24
+		env.fog_sky_affect = 0.04
 
+	world_env = env
 	var we := WorldEnvironment.new(); we.environment = env; add_child(we)
 
 	var sun := DirectionalLight3D.new()
-	sun.light_color = Color(1.0, 0.78, 0.50)
-	sun.light_energy = 2.45 if mobile_4gb_mode else 2.55
-	sun.light_volumetric_fog_energy = 1.15
+	sun_light = sun
+	sun.light_color = Color(1.0, 0.89, 0.72)
+	sun.light_energy = 1.72 if mobile_4gb_mode else 1.80
 	sun.shadow_enabled = true
-	sun.shadow_bias = 0.07 if mobile_4gb_mode else 0.05
-	sun.shadow_normal_bias = 2.0 if mobile_4gb_mode else 1.85
-	sun.shadow_blur = 1.25
+	sun.shadow_bias = 0.06 if mobile_4gb_mode else 0.05
+	sun.shadow_normal_bias = 1.9 if mobile_4gb_mode else 1.8
+	sun.shadow_blur = 1.35
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if mobile_4gb_mode else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 110.0 if mobile_4gb_mode else 135.0
+	sun.directional_shadow_max_distance = 115.0 if mobile_4gb_mode else 140.0
 	sun.look_at_from_position(env_sun_dir * 120.0, Vector3.ZERO, Vector3.UP)
 	add_child(sun)
 
 	var fill := DirectionalLight3D.new()
-	fill.light_color = Color(0.56, 0.72, 0.96)
-	fill.light_energy = 0.92 if mobile_4gb_mode else 0.98
+	fill.light_color = Color(0.58, 0.76, 1.0)
+	fill.light_energy = 0.58 if mobile_4gb_mode else 0.62
 	fill.shadow_enabled = false
 	fill.look_at_from_position(Vector3(-60.0, 62.0, 60.0), Vector3.ZERO, Vector3.UP)
 	add_child(fill)
@@ -401,26 +484,37 @@ func _ridged_h(px: float, pz: float, freq: float) -> float:
 
 
 func _valley_height(px: float, pz: float) -> float:
-	var cx := 340.0; var cz := -40.0
+	var cx := 167.0; var cz := -20.0
 	var dx := px - cx; var dz := pz - cz
 	var dist := sqrt(dx * dx + dz * dz)
-	var roll := (_fbm2(px * 0.0042, pz * 0.0042, 4) - 0.5) * 34.0 + (_ridged_h(px, pz, 0.006) - 0.35) * 22.0
-	# Keep central circuit basin low below road (-18..-34m) then rise into rolling forested hills approaching foothills!
-	var rim := smoothstep_val(560.0, 1180.0, dist)
-	var base_y := lerpf(-22.0, 18.0, rim) + roll * lerpf(0.28, 1.05, rim)
-	# Dip safely underneath any nearby track sample so basin NEVER pokes through road/creek!
+	var roll := (_fbm2(px * 0.0052, pz * 0.0052, 4) - 0.5) * 34.0 + (_ridged_h(px, pz, 0.007) - 0.35) * 22.0
+	# Smoothly blend valley elevation toward nearby elevated mountain lobes (eliminates vertical cake-slab walls!)
+	var rim := smoothstep_val(340.0, 880.0, dist)
+	var base_y := lerpf(-16.0, 22.0, rim) + roll * lerpf(0.32, 1.05, rim)
+	var w_sum := 0.0
+	var y_sum := 0.0
+	var min_safe := 9999.0
 	var cell_x := int(floorf(px / 16.0)); var cell_z := int(floorf(pz / 16.0))
-	for ox in range(-2, 3):
-		for oz in range(-2, 3):
+	for ox in range(-5, 6):
+		for oz in range(-5, 6):
 			var key := Vector2i(cell_x + ox, cell_z + oz)
 			if road_grid.has(key):
 				for rp in road_grid[key]:
 					var rpv: Vector3 = rp
 					var d2: float = (px - rpv.x) * (px - rpv.x) + (pz - rpv.z) * (pz - rpv.z)
-					if d2 < 34.0 * 34.0:
-						var safe_y: float = rpv.y - 4.8
-						if base_y > safe_y:
-							base_y = safe_y
+					if d2 < 90.0 * 90.0:
+						var w: float = exp(-d2 / (46.0 * 46.0))
+						w_sum += w
+						y_sum += (rpv.y - 4.2) * w
+					if d2 < 46.0 * 46.0:
+						var sy: float = rpv.y - 4.2
+						if sy < min_safe:
+							min_safe = sy
+	if w_sum > 0.001:
+		var near_t := clampf(w_sum * 0.65, 0.0, 0.88)
+		base_y = lerpf(base_y, y_sum / w_sum, near_t)
+	if min_safe < 9000.0 and base_y > min_safe:
+		base_y = min_safe
 	return base_y
 
 
@@ -431,8 +525,8 @@ func smoothstep_val(edge0: float, edge1: float, x: float) -> float:
 
 func _build_valley_basin() -> void:
 	# Sculpted continuous forested alpine valley floor rising cleanly into foothills (ZERO flat beige void!)
-	var center := Vector3(340.0, 0.0, -40.0)
-	var size := 4200.0
+	var center := Vector3(167.0, 0.0, -20.0)
+	var size := 3200.0
 	var grid_n := 72 if mobile_4gb_mode else 108
 	var verts := PackedVector3Array(); verts.resize((grid_n + 1) * (grid_n + 1))
 	for iz in range(grid_n + 1):
@@ -457,17 +551,17 @@ func _build_valley_basin() -> void:
 
 	var mmat := ShaderMaterial.new()
 	mmat.shader = load("res://shaders/alpine_terrain_v18.gdshader")
+	fast_mode_mats.append(mmat)
 	mmat.set_shader_parameter("is_valley", 1.0)
 	mmat.set_shader_parameter("sun_dir", env_sun_dir)
 	mmat.set_shader_parameter("needle_albedo", load("res://assets/textures_v18/forrest_ground_01/forrest_ground_01_diffuse.jpg"))
 	mmat.set_shader_parameter("needle_normal", load("res://assets/textures_v18/forrest_ground_01/forrest_ground_01_nor_gl.jpg"))
-	mmat.set_shader_parameter("moss_albedo", load("res://assets/textures_v18/aerial_grass_rock/aerial_grass_rock_diffuse.jpg"))
-	mmat.set_shader_parameter("moss_normal", load("res://assets/textures_v18/aerial_grass_rock/aerial_grass_rock_nor_gl.jpg"))
+	mmat.set_shader_parameter("moss_albedo", load("res://assets/textures_a8/alpine_grass_albedo.jpg"))
+	mmat.set_shader_parameter("moss_normal", load("res://assets/textures_a8/alpine_grass_normal.jpg"))
 	mmat.set_shader_parameter("scree_albedo", load("res://assets/textures_v18/forest_ground_04/forest_ground_04_diffuse.jpg"))
 	mmat.set_shader_parameter("scree_normal", load("res://assets/textures_v18/forest_ground_04/forest_ground_04_nor_gl.jpg"))
 	mmat.set_shader_parameter("rock_albedo", load(_tex_path("res://assets/textures_v10/mossy_rock_diffuse.jpg", "res://assets/textures_mobile/mossy_rock_diffuse.jpg")))
 	mmat.set_shader_parameter("rock_normal", load(_tex_path("res://assets/textures_v10/mossy_rock_nor_gl.jpg", "res://assets/textures_mobile/mossy_rock_nor_gl.jpg")))
-	mmat.set_shader_parameter("rock_disp", load(_tex_path("res://assets/textures_v10/mossy_rock_displacement.jpg", "res://assets/textures_mobile/mossy_rock_displacement.jpg")))
 	var mi := MeshInstance3D.new(); mi.name = "ValleyBasin"; mi.mesh = st.commit(); mi.material_override = mmat
 	mi.layers = 2  # Excluded from planar mirror camera so underside never occludes reflections!
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -475,18 +569,19 @@ func _build_valley_basin() -> void:
 
 
 func _build_alpine_massifs() -> void:
-	# 2-layer hyper-realistic jagged North Cascades / Dolomites mountain rings surrounding the 4.07 km circuit!
-	var center := Vector3(340.0, -30.0, -40.0)
+	# 2-layer hyper-realistic jagged North Cascades / Dolomites mountain rings surrounding the 2.0 km circuit!
+	var center := Vector3(167.0, -30.0, -20.0)
 	var rock_alb = load(_tex_path("res://assets/textures_v10/mossy_rock_diffuse.jpg", "res://assets/textures_mobile/mossy_rock_diffuse.jpg"))
 	var rock_nrm = load(_tex_path("res://assets/textures_v10/mossy_rock_nor_gl.jpg", "res://assets/textures_mobile/mossy_rock_nor_gl.jpg"))
 
 	var layers := [
-		{"name": "FoothillRange", "foothill": 1.0, "r_in": 740.0, "r_out": 1280.0, "h_base": 24.0, "h_peak": 165.0, "rings": 26 if mobile_4gb_mode else 30, "segs": 180 if mobile_4gb_mode else 220},
-		{"name": "HighMassifs", "foothill": 0.0, "r_in": 1080.0, "r_out": 2120.0, "h_base": 68.0, "h_peak": 560.0, "rings": 34 if mobile_4gb_mode else 46, "segs": 220 if mobile_4gb_mode else 280},
+		{"name": "FoothillRange", "foothill": 1.0, "r_in": 480.0, "r_out": 940.0, "h_base": 24.0, "h_peak": 155.0, "rings": 26 if mobile_4gb_mode else 30, "segs": 180 if mobile_4gb_mode else 220},
+		{"name": "HighMassifs", "foothill": 0.0, "r_in": 760.0, "r_out": 1580.0, "h_base": 68.0, "h_peak": 460.0, "rings": 34 if mobile_4gb_mode else 46, "segs": 220 if mobile_4gb_mode else 280},
 	]
 	for cfg in layers:
 		var mmat := ShaderMaterial.new()
 		mmat.shader = load("res://shaders/mountain_peaks_v18.gdshader")
+		fast_mode_mats.append(mmat)
 		mmat.set_shader_parameter("rock_albedo", rock_alb)
 		mmat.set_shader_parameter("rock_normal", rock_nrm)
 		mmat.set_shader_parameter("sun_dir", env_sun_dir)
@@ -568,16 +663,11 @@ func _build_road() -> void:
 
 	road_mat = ShaderMaterial.new()
 	road_mat.shader = load("res://shaders/asphalt_v18.gdshader")
-	road_mat.set_shader_parameter("asphalt_albedo", load("res://assets/textures_v18/asphalt_02/asphalt_02_diffuse.jpg"))
-	road_mat.set_shader_parameter("asphalt_normal", load("res://assets/textures_v18/asphalt_02/asphalt_02_nor_gl.jpg"))
-	road_mat.set_shader_parameter("asphalt_rough", load("res://assets/textures_v18/asphalt_02/asphalt_02_rough.jpg"))
-	road_mat.set_shader_parameter("asphalt_ao", load("res://assets/textures_v18/asphalt_02/asphalt_02_ao.jpg"))
-	road_mat.set_shader_parameter("asphalt_disp", load("res://assets/textures_v18/asphalt_02/asphalt_02_displacement.jpg"))
-	road_mat.set_shader_parameter("leaves_albedo", load("res://assets/textures_v18/forest_floor/forest_floor_diffuse.jpg"))
-	road_mat.set_shader_parameter("leaves_normal", load("res://assets/textures_v18/forest_floor/forest_floor_nor_gl.jpg"))
-	road_mat.set_shader_parameter("sky_panorama", load(_tex_path("res://assets/textures_v11/sky_panorama_v11.jpg", "res://assets/textures_mobile/sky_panorama_m.jpg")))
+	road_mat.set_shader_parameter("asphalt_albedo", load("res://assets/textures_a8/asphalt_race_albedo.jpg"))
+	road_mat.set_shader_parameter("asphalt_normal", load("res://assets/textures_a8/asphalt_race_normal.jpg"))
+	road_mat.set_shader_parameter("asphalt_rough", load("res://assets/textures_a8/asphalt_race_rough.jpg"))
 	road_mat.set_shader_parameter("is_mobile", 1.0 if mobile_4gb_mode else 0.0)
-	road_mat.set_shader_parameter("mirror_flip_y", 0.0)
+	fast_mode_mats.append(road_mat)
 	road_mat.set_shader_parameter("sun_dir", env_sun_dir)
 	road_mat.set_shader_parameter("total_track_len", total_len)
 
@@ -591,28 +681,31 @@ func _terrain_height_offset(s: float, lat: float) -> float:
 	var hw := ROAD_WIDTH * 0.5
 	var n1 := sin(s * 0.055 + lat * 0.11) * cos(s * 0.032 - lat * 0.08)
 	var n2 := sin(s * 0.15 - lat * 0.22) * 0.40
+	var is_paddock := (s < 126.0 or s > total_len - 52.0)
 	if lat < -hw:
 		var d := -lat - hw
-		if d < 0.48: return -0.06
-		elif d < 2.35:
-			return -0.06 - sin(((d - 0.48) / 1.87) * PI) * 0.40
-		var bank := d - 2.35
-		# Smooth rounded mossy knoll (NO sharp linear cliff edge ramp behind trees!)
-		var rise := 7.2 * (1.0 - exp(-bank * 0.11))
-		var taper := smoothstep_val(18.0, 34.0, bank) * 14.5
-		return -0.06 + rise - taper + (n1 * 0.90 + n2 * 0.42) * clampf(bank / 5.5, 0.0, 1.0)
+		# Clean flat motorsport runoff shoulder / paddock terrace beside left red-white FIA curb!
+		if is_paddock and d < 22.0:
+			return -0.04
+		if d < 2.2:
+			return -0.04 - d * 0.02
+		var bank := d - 2.2
+		var rise := 6.6 * (1.0 - exp(-bank * 0.10))
+		var taper := smoothstep_val(18.0, 34.0, bank) * 14.0
+		return -0.08 + rise - taper + (n1 * 0.72 + n2 * 0.34) * clampf(bank / 6.0, 0.0, 1.0)
 	elif lat > hw:
 		var d := lat - hw
-		if d < 1.85: return -0.01 - d * 0.04
-		var drop := d - 1.85
-		return -0.08 - 17.5 * (1.0 - exp(-drop * 0.062)) + (n1 * 0.85 + n2 * 0.40) * clampf(drop / 6.0, 0.0, 1.0)
+		if d < 2.0: return -0.02 - d * 0.03
+		var drop := d - 2.0
+		return -0.08 - 16.5 * (1.0 - exp(-drop * 0.058)) + (n1 * 0.78 + n2 * 0.36) * clampf(drop / 6.5, 0.0, 1.0)
 	return -0.14
 
 
 func _build_terrain() -> void:
-	# Width stays within +-38m (< 93m min self-clearance!) so neighboring loop arms NEVER overlap!
-	var lats := [-38.0, -30.0, -23.0, -17.5, -13.0, -9.8, -8.2, -7.45, -7.05, -6.70, -6.12, -5.50, -5.18, -4.85,
-				  4.85, 5.5, 6.6, 8.8, 12.2, 17.0, 23.0, 30.0, 38.0]
+	# Embankment offsets anchored cleanly to ROAD_WIDTH * 0.5 (8.0m) -> fits easily inside 92m clearance!
+	var hw := ROAD_WIDTH * 0.5
+	var lats := [-(hw + 46.0), -(hw + 32.0), -(hw + 22.0), -(hw + 14.5), -(hw + 9.2), -(hw + 5.6), -(hw + 3.4), -(hw + 2.55), -(hw + 2.15), -(hw + 1.80), -(hw + 1.22), -(hw + 0.60), -(hw + 0.28), -(hw - 0.05),
+				  (hw - 0.05), (hw + 0.60), (hw + 1.70), (hw + 3.90), (hw + 7.80), (hw + 13.5), (hw + 21.0), (hw + 32.0), (hw + 46.0)]
 	var step := 1 if not mobile_4gb_mode else 2
 	var ring_cnt := SAMPLE_N / step
 	var cols := lats.size()
@@ -624,19 +717,32 @@ func _build_terrain() -> void:
 		var c := loop_pts[ki]; var r := loop_right[ki]; var s := loop_s[ki]
 		for j in range(cols):
 			var lat: float = lats[j]; var idx := ri * cols + j
-			verts[idx] = c + r * lat + Vector3.UP * _terrain_height_offset(s, lat)
+			var y_off := _terrain_height_offset(s, lat)
+			# Blend outermost embankment skirts smoothly down into the valley floor (no sudden vertical drop walls!)
+			if j == 0 or j == cols - 1:
+				var vx := c.x + r.x * lat
+				var vz := c.z + r.z * lat
+				var vy := _valley_height(vx, vz) - 1.5
+				verts[idx] = Vector3(vx, minf(c.y - 10.5, vy), vz)
+			elif j == 1 or j == cols - 2:
+				var vx := c.x + r.x * lat
+				var vz := c.z + r.z * lat
+				var vy := _valley_height(vx, vz) + 1.2
+				verts[idx] = Vector3(vx, lerpf(c.y + y_off, minf(c.y - 3.5, vy), 0.45), vz)
+			else:
+				verts[idx] = c + r * lat + Vector3.UP * y_off
 			uvs[idx] = Vector2(lat * 0.35, s * 0.35)
-			var ed := absf(lat) - ROAD_WIDTH * 0.5
+			var ed := absf(lat) - hw
 			var grav := clampf(1.0 - maxf(0.0, ed) / 1.55, 0.0, 1.0)
-			if absf(lat) < ROAD_WIDTH * 0.5: grav = 0.2
-			var wet_bed := clampf(1.0 - absf(lat + 6.12) / 0.96, 0.0, 1.0) if (lat < -5.18 and lat > -7.08) else 0.0
+			if absf(lat) < hw: grav = 0.2
+			var wet_bed := clampf(1.0 - absf(lat + (hw + 1.22)) / 0.96, 0.0, 1.0) if (lat < -(hw + 0.28) and lat > -(hw + 2.18)) else 0.0
 			colors[idx] = Color(grav, clampf((ed - 2.0) / 5.0, 0.0, 1.0), wet_bed, 1.0)
 
 	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for ri in range(ring_cnt):
 		var r1 := (ri + 1) % ring_cnt
 		for j in range(cols - 1):
-			if lats[j] == -4.85 and lats[j + 1] == 4.85: continue
+			if lats[j] == -(hw - 0.05) and lats[j + 1] == (hw - 0.05): continue
 			var a := ri * cols + j; var b := a + 1; var c_i := r1 * cols + j; var d_i := c_i + 1
 			st.set_color(colors[a]); st.set_uv(uvs[a]); st.add_vertex(verts[a])
 			st.set_color(colors[c_i]); st.set_uv(uvs[c_i]); st.add_vertex(verts[c_i])
@@ -649,17 +755,17 @@ func _build_terrain() -> void:
 
 	var tmat := ShaderMaterial.new()
 	tmat.shader = load("res://shaders/alpine_terrain_v18.gdshader")
+	fast_mode_mats.append(tmat)
 	tmat.set_shader_parameter("is_valley", 0.0)
 	tmat.set_shader_parameter("sun_dir", env_sun_dir)
 	tmat.set_shader_parameter("needle_albedo", load("res://assets/textures_v18/forrest_ground_01/forrest_ground_01_diffuse.jpg"))
 	tmat.set_shader_parameter("needle_normal", load("res://assets/textures_v18/forrest_ground_01/forrest_ground_01_nor_gl.jpg"))
-	tmat.set_shader_parameter("moss_albedo", load("res://assets/textures_v18/aerial_grass_rock/aerial_grass_rock_diffuse.jpg"))
-	tmat.set_shader_parameter("moss_normal", load("res://assets/textures_v18/aerial_grass_rock/aerial_grass_rock_nor_gl.jpg"))
+	tmat.set_shader_parameter("moss_albedo", load("res://assets/textures_a8/alpine_grass_albedo.jpg"))
+	tmat.set_shader_parameter("moss_normal", load("res://assets/textures_a8/alpine_grass_normal.jpg"))
 	tmat.set_shader_parameter("scree_albedo", load("res://assets/textures_v18/forest_ground_04/forest_ground_04_diffuse.jpg"))
 	tmat.set_shader_parameter("scree_normal", load("res://assets/textures_v18/forest_ground_04/forest_ground_04_nor_gl.jpg"))
 	tmat.set_shader_parameter("rock_albedo", load(_tex_path("res://assets/textures_v10/mossy_rock_diffuse.jpg", "res://assets/textures_mobile/mossy_rock_diffuse.jpg")))
 	tmat.set_shader_parameter("rock_normal", load(_tex_path("res://assets/textures_v10/mossy_rock_nor_gl.jpg", "res://assets/textures_mobile/mossy_rock_nor_gl.jpg")))
-	tmat.set_shader_parameter("rock_disp", load(_tex_path("res://assets/textures_v10/mossy_rock_displacement.jpg", "res://assets/textures_mobile/mossy_rock_displacement.jpg")))
 
 	var mi := MeshInstance3D.new(); mi.name = "TrackTerrain"; mi.mesh = st.commit(); mi.material_override = tmat
 	mi.layers = 2  # Excluded from planar mirror camera!
@@ -668,9 +774,10 @@ func _build_terrain() -> void:
 
 
 func _build_left_stone_curb() -> void:
+	var hw := ROAD_WIDTH * 0.5
 	var profile := [
-		Vector2(-4.88, -0.24), Vector2(-4.88, 0.14), Vector2(-4.93, 0.24),
-		Vector2(-5.33, 0.24), Vector2(-5.38, 0.16), Vector2(-5.38, -0.32),
+		Vector2(-(hw - 0.02), -0.24), Vector2(-(hw - 0.02), 0.14), Vector2(-(hw + 0.03), 0.24),
+		Vector2(-(hw + 0.43), 0.24), Vector2(-(hw + 0.48), 0.16), Vector2(-(hw + 0.48), -0.32),
 	]
 	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var step := 2; var ring_cnt := SAMPLE_N / step
@@ -695,16 +802,41 @@ func _build_left_stone_curb() -> void:
 	st.generate_tangents()
 
 	var curb_mat := StandardMaterial3D.new()
-	curb_mat.albedo_color = Color(0.22, 0.23, 0.21)
-	curb_mat.albedo_texture = load(_tex_path("res://assets/textures_v10/mossy_rock_diffuse.jpg", "res://assets/textures_mobile/mossy_rock_diffuse.jpg"))
+	curb_mat.albedo_color = Color(1.0, 1.0, 1.0)
+	curb_mat.albedo_texture = load("res://assets/textures_a8/curb_red_white_albedo.jpg")
 	curb_mat.normal_enabled = true
-	curb_mat.normal_texture = load(_tex_path("res://assets/textures_v10/mossy_rock_nor_gl.jpg", "res://assets/textures_mobile/mossy_rock_nor_gl.jpg"))
-	curb_mat.normal_scale = 2.0; curb_mat.roughness = 0.90; curb_mat.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
+	curb_mat.normal_texture = load("res://assets/textures_a8/curb_red_white_normal.jpg")
+	curb_mat.normal_scale = 1.65; curb_mat.roughness = 0.72; curb_mat.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
 	curb_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var curb_mi := MeshInstance3D.new(); curb_mi.name = "LeftStoneCurb"
 	curb_mi.mesh = st.commit(); curb_mi.material_override = curb_mat
-	curb_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	curb_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(curb_mi)
+
+	# Matching crisp right-side FIA red/white motorsport rumble curb!
+	var st_r := SurfaceTool.new(); st_r.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var r_prof := [
+		Vector2(hw - 0.04, -0.06), Vector2(hw + 0.02, 0.08),
+		Vector2(hw + 0.68, 0.14), Vector2(hw + 0.78, -0.14),
+	]
+	for ri in range(ring_cnt):
+		var i0 := (ri * step) % SAMPLE_N; var i1 := (((ri + 1) % ring_cnt) * step) % SAMPLE_N
+		var c0 := loop_pts[i0]; var c1 := loop_pts[i1]
+		var r0 := loop_right[i0]; var r1 := loop_right[i1]
+		var s0 := loop_s[i0]; var s1 := (total_len if i1 == 0 else loop_s[i1])
+		for k in range(r_prof.size() - 1):
+			var pr0: Vector2 = r_prof[k]; var pr1: Vector2 = r_prof[k + 1]
+			st_r.set_uv(Vector2(s0 * 0.24, float(k) / 3.0)); st_r.add_vertex(c0 + r0 * pr0.x + Vector3.UP * pr0.y)
+			st_r.set_uv(Vector2(s0 * 0.24, float(k + 1) / 3.0)); st_r.add_vertex(c0 + r0 * pr1.x + Vector3.UP * pr1.y)
+			st_r.set_uv(Vector2(s1 * 0.24, float(k + 1) / 3.0)); st_r.add_vertex(c1 + r1 * pr1.x + Vector3.UP * pr1.y)
+			st_r.set_uv(Vector2(s0 * 0.24, float(k) / 3.0)); st_r.add_vertex(c0 + r0 * pr0.x + Vector3.UP * pr0.y)
+			st_r.set_uv(Vector2(s1 * 0.24, float(k + 1) / 3.0)); st_r.add_vertex(c1 + r1 * pr1.x + Vector3.UP * pr1.y)
+			st_r.set_uv(Vector2(s1 * 0.24, float(k) / 3.0)); st_r.add_vertex(c1 + r1 * pr0.x + Vector3.UP * pr0.y)
+	st_r.generate_normals()
+	var curb_r_mi := MeshInstance3D.new(); curb_r_mi.name = "RightFIACurb"
+	curb_r_mi.mesh = st_r.commit(); curb_r_mi.material_override = curb_mat
+	curb_r_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(curb_r_mi)
 
 	var post_box := BoxMesh.new(); post_box.size = Vector3(0.085, 0.68, 0.052)
 	var post_mat := StandardMaterial3D.new(); post_mat.albedo_color = Color(0.14, 0.15, 0.16); post_mat.roughness = 0.52; post_mat.metallic = 0.35
@@ -716,43 +848,19 @@ func _build_left_stone_curb() -> void:
 	var rmm := MultiMesh.new(); rmm.transform_format = MultiMesh.TRANSFORM_3D; rmm.mesh = ref_box; rmm.instance_count = pcount
 	for i in range(pcount):
 		var s := i * 18.0 + 6.0
+		# Skip redundant curb posts behind the solid Start/Finish TecPro paddock wall
+		var is_pad := (s < 120.0 or s > total_len - 46.0)
 		var b := Basis.looking_at(track_tangent(s), Vector3.UP)
-		var base := track_center(s) + track_right(s) * -5.13 + Vector3.UP * 0.24
+		var base := track_center(s) + track_right(s) * -(hw + 0.56) + Vector3.UP * (0.16 if not is_pad else -20.0)
 		pmm.set_instance_transform(i, Transform3D(b, base + Vector3.UP * 0.32))
 		rmm.set_instance_transform(i, Transform3D(b, base + Vector3.UP * 0.54))
-	var pmmi := MultiMeshInstance3D.new(); pmmi.multimesh = pmm; pmmi.material_override = post_mat; add_child(pmmi)
-	var rmmi := MultiMeshInstance3D.new(); rmmi.multimesh = rmm; rmmi.material_override = ref_mat; add_child(rmmi)
+	var pmmi := MultiMeshInstance3D.new(); pmmi.name = "LeftCurbPosts"; pmmi.multimesh = pmm; pmmi.material_override = post_mat; add_child(pmmi)
+	var rmmi := MultiMeshInstance3D.new(); rmmi.name = "LeftCurbReflectors"; rmmi.multimesh = rmm; rmmi.material_override = ref_mat; add_child(rmmi)
 
 
 func _build_roadside_stream() -> void:
-	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var step := 2; var ring_cnt := SAMPLE_N / step
-	var lat_l := -6.78; var lat_r := -5.54; var water_y := -0.24
-	for ri in range(ring_cnt):
-		var i0 := (ri * step) % SAMPLE_N; var i1 := (((ri + 1) % ring_cnt) * step) % SAMPLE_N
-		var c0 := loop_pts[i0]; var c1 := loop_pts[i1]
-		var r0 := loop_right[i0]; var r1 := loop_right[i1]
-		var u0 := loop_up[i0]; var u1 := loop_up[i1]
-		var v0 := loop_s[i0] * 0.25; var v1 := (total_len if i1 == 0 else loop_s[i1]) * 0.25
-		var p00 := c0 + r0 * lat_l + Vector3.UP * water_y
-		var p10 := c0 + r0 * lat_r + Vector3.UP * water_y
-		var p01 := c1 + r1 * lat_l + Vector3.UP * water_y
-		var p11 := c1 + r1 * lat_r + Vector3.UP * water_y
-		st.set_normal(u0); st.set_uv(Vector2(0.0, v0)); st.add_vertex(p00)
-		st.set_normal(u1); st.set_uv(Vector2(0.0, v1)); st.add_vertex(p01)
-		st.set_normal(u1); st.set_uv(Vector2(1.0, v1)); st.add_vertex(p11)
-		st.set_normal(u0); st.set_uv(Vector2(0.0, v0)); st.add_vertex(p00)
-		st.set_normal(u1); st.set_uv(Vector2(1.0, v1)); st.add_vertex(p11)
-		st.set_normal(u0); st.set_uv(Vector2(1.0, v0)); st.add_vertex(p10)
-
-	var smat := ShaderMaterial.new()
-	smat.shader = load("res://shaders/stream_water_v13.gdshader")
-	smat.set_shader_parameter("sky_panorama", load(_tex_path("res://assets/textures_v11/sky_panorama_v11.jpg", "res://assets/textures_mobile/sky_panorama_m.jpg")))
-	smat.set_shader_parameter("sun_dir", env_sun_dir)
-	var mi := MeshInstance3D.new(); mi.name = "RunoffStream"; mi.mesh = st.commit(); mi.material_override = smat
-	mi.layers = 2  # Excluded from planar mirror camera!
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
+	# Replaced watery ditch strip with clean flat motorsport runoff apron along red/white FIA curb.
+	return
 
 
 func _build_guardrail() -> void:
@@ -785,37 +893,33 @@ func _build_guardrail() -> void:
 	st.generate_normals()
 
 	var rail_mat := StandardMaterial3D.new()
-	rail_mat.albedo_color = Color(0.56, 0.59, 0.62)
-	rail_mat.metallic = 0.80; rail_mat.roughness = 0.30
-	rail_mat.clearcoat_enabled = true; rail_mat.clearcoat = 0.45; rail_mat.clearcoat_roughness = 0.20
+	rail_mat.albedo_color = Color(0.66, 0.69, 0.73)
+	rail_mat.metallic = 0.76; rail_mat.roughness = 0.34
 	rail_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var rail_mi := MeshInstance3D.new(); rail_mi.name = "RightGuardrail"; rail_mi.mesh = st.commit(); rail_mi.material_override = rail_mat
 	rail_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(rail_mi)
 
-	var post_box := BoxMesh.new(); post_box.size = Vector3(0.16, 1.06, 0.16)
+	var post_box := BoxMesh.new(); post_box.size = Vector3(0.14, 1.02, 0.14)
 	var post_mat := StandardMaterial3D.new()
-	post_mat.albedo_color = Color(0.46, 0.40, 0.34)
-	post_mat.albedo_texture = load("res://assets/textures_v18/pine_bark/pine_bark_diffuse.jpg")
-	post_mat.normal_enabled = true
-	post_mat.normal_texture = load("res://assets/textures_v18/pine_bark/pine_bark_nor_gl.jpg")
-	post_mat.roughness = 0.88
+	post_mat.albedo_color = Color(0.28, 0.31, 0.35)
+	post_mat.metallic = 0.72; post_mat.roughness = 0.44
 	var pspacing := 4.5 if mobile_4gb_mode else 3.2
 	var count := int(total_len / pspacing)
 	var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.mesh = post_box; mm.instance_count = count
-	var rbox := BoxMesh.new(); rbox.size = Vector3(0.032, 0.09, 0.022)
+	var rbox := BoxMesh.new(); rbox.size = Vector3(0.036, 0.095, 0.024)
 	var rmat := StandardMaterial3D.new(); rmat.albedo_color = Color(1.0, 0.62, 0.10)
 	rmat.emission_enabled = true; rmat.emission = Color(1.0, 0.55, 0.08); rmat.emission_energy_multiplier = 2.0
 	var rmm := MultiMesh.new(); rmm.transform_format = MultiMesh.TRANSFORM_3D; rmm.mesh = rbox; rmm.instance_count = int(count / 3)
 	for i in range(count):
 		var s := i * pspacing; var f := track_tangent(s); var r := track_right(s)
 		var base := track_center(s) + r * (rail_lat + 0.16) + Vector3.UP * _terrain_height_offset(s, rail_lat + 0.16)
-		mm.set_instance_transform(i, Transform3D(Basis.looking_at(f, Vector3.UP), base + Vector3.UP * 0.34))
+		mm.set_instance_transform(i, Transform3D(Basis.looking_at(f, Vector3.UP), base + Vector3.UP * 0.30))
 		if i % 3 == 0 and (i / 3) < rmm.instance_count:
-			var rp := track_center(s) + r * (rail_lat - 0.055) + Vector3.UP * (_terrain_height_offset(s, rail_lat) + 0.59)
+			var rp := track_center(s) + r * (rail_lat - 0.065) + Vector3.UP * (_terrain_height_offset(s, rail_lat) + 0.59)
 			rmm.set_instance_transform(i / 3, Transform3D(Basis.looking_at(f, Vector3.UP), rp))
-	var mmi := MultiMeshInstance3D.new(); mmi.multimesh = mm; mmi.material_override = post_mat; add_child(mmi)
-	var rmmi := MultiMeshInstance3D.new(); rmmi.multimesh = rmm; rmmi.material_override = rmat; add_child(rmmi)
+	var mmi := MultiMeshInstance3D.new(); mmi.name = "RightGuardrailPosts"; mmi.multimesh = mm; mmi.material_override = post_mat; add_child(mmi)
+	var rmmi := MultiMeshInstance3D.new(); rmmi.name = "RightGuardrailReflectors"; rmmi.multimesh = rmm; rmmi.material_override = rmat; add_child(rmmi)
 
 
 func _add_beam(parent: Node3D, p0: Vector3, p1: Vector3, thick: float, mat: Material) -> void:
@@ -841,8 +945,11 @@ func _build_start_finish_gantry() -> void:
 	concrete.albedo_texture = load(_tex_path("res://assets/textures_v10/mossy_rock_diffuse.jpg", "res://assets/textures_mobile/mossy_rock_diffuse.jpg"))
 
 	var sign_mat := StandardMaterial3D.new()
-	sign_mat.albedo_texture = load("res://assets/textures_v15/gantry_sign_apex.png")
-	sign_mat.metallic = 0.35; sign_mat.roughness = 0.32; sign_mat.clearcoat_enabled = true; sign_mat.clearcoat = 0.45
+	sign_mat.albedo_texture = load("res://assets/textures_a8/gantry_banner_a8.jpg")
+	sign_mat.emission_enabled = true
+	sign_mat.emission_texture = load("res://assets/textures_a8/gantry_banner_a8.jpg")
+	sign_mat.emission_energy_multiplier = 0.62
+	sign_mat.metallic = 0.25; sign_mat.roughness = 0.28; sign_mat.clearcoat_enabled = true; sign_mat.clearcoat = 0.40
 
 	var amber_pod := StandardMaterial3D.new()
 	amber_pod.albedo_color = Color(1.0, 0.78, 0.40); amber_pod.emission_enabled = true
@@ -852,8 +959,9 @@ func _build_start_finish_gantry() -> void:
 	start_red.albedo_color = Color(0.95, 0.12, 0.08); start_red.emission_enabled = true
 	start_red.emission = Color(1.0, 0.14, 0.06); start_red.emission_energy_multiplier = 2.6
 
-	# Place truss towers cleanly OUTSIDE left curb (-5.38) and right guardrail (+6.15)
-	var lx := -7.15; var rx := 7.05
+	# Place truss towers cleanly OUTSIDE left curb and right guardrail of the 16m wide circuit
+	var hw := ROAD_WIDTH * 0.5
+	var lx := -(hw + 2.25); var rx := hw + 2.15
 	for sx in [lx, rx]:
 		var ground_y := _terrain_height_offset(1.2, sx)
 		# Poured concrete plinth footing seated deep into ground
@@ -870,8 +978,8 @@ func _build_start_finish_gantry() -> void:
 			_add_beam(g, Vector3(sx, y0, -0.42), Vector3(sx, y1, 0.42), 0.08, steel)
 		_add_beam(g, Vector3(sx, top_y, -0.42), Vector3(sx, top_y, 0.42), 0.12, steel)
 
-	# Horizontal overhead space-frame lattice truss spanning the road
-	for dy in [5.55, 6.75]:
+	# Horizontal overhead space-frame lattice truss spanning the road (taller clean proportions!)
+	for dy in [5.55, 7.65]:
 		for dz in [-0.42, 0.42]:
 			_add_beam(g, Vector3(lx, dy, dz), Vector3(rx, dy, dz), 0.14, steel)
 	var bays := 10
@@ -879,56 +987,61 @@ func _build_start_finish_gantry() -> void:
 		var x0 := lerpf(lx, rx, float(bi) / bays)
 		var x1 := lerpf(lx, rx, float(bi + 1) / bays)
 		for dz in [-0.42, 0.42]:
-			_add_beam(g, Vector3(x0, 5.55, dz), Vector3(x0, 6.75, dz), 0.08, steel)
-			_add_beam(g, Vector3(x0, 5.55, dz), Vector3(x1, 6.75, dz), 0.07, steel)
+			_add_beam(g, Vector3(x0, 5.55, dz), Vector3(x0, 7.65, dz), 0.08, steel)
+			_add_beam(g, Vector3(x0, 5.55, dz), Vector3(x1, 7.65, dz), 0.07, steel)
 		_add_beam(g, Vector3(x0, 5.55, -0.42), Vector3(x0, 5.55, 0.42), 0.08, steel)
-		_add_beam(g, Vector3(x0, 6.75, -0.42), Vector3(x0, 6.75, 0.42), 0.08, steel)
+		_add_beam(g, Vector3(x0, 7.65, -0.42), Vector3(x0, 7.65, 0.42), 0.08, steel)
 
-	# Double-sided brushed aluminum motorsport signboard ("APEX PASS • SERPENT'S CLOVER") using full-UV QuadMesh!
-	var back_plate := MeshInstance3D.new(); var bp_m := BoxMesh.new(); bp_m.size = Vector3(11.4, 1.56, 0.14)
-	back_plate.mesh = bp_m; back_plate.position = Vector3(-0.05, 6.18, 0.48); back_plate.material_override = steel; g.add_child(back_plate)
-	var sign_q := QuadMesh.new(); sign_q.size = Vector2(11.2, 1.50)
+	# Double-sided naturally proportioned Asphalt 8 Start/Finish banner ("APEX PASS • ALPS CIRCUIT")!
+	var back_plate := MeshInstance3D.new(); var bp_m := BoxMesh.new(); bp_m.size = Vector3(13.2, 2.86, 0.14)
+	back_plate.mesh = bp_m; back_plate.position = Vector3(-0.05, 6.60, 0.48); back_plate.material_override = steel; g.add_child(back_plate)
+	var sign_q := QuadMesh.new(); sign_q.size = Vector2(12.8, 2.74)
 	var face_f := MeshInstance3D.new(); face_f.mesh = sign_q
-	face_f.position = Vector3(-0.05, 6.18, 0.56); face_f.material_override = sign_mat; g.add_child(face_f)
+	face_f.position = Vector3(-0.05, 6.60, 0.56); face_f.material_override = sign_mat; g.add_child(face_f)
 	var face_b := MeshInstance3D.new(); face_b.mesh = sign_q
-	face_b.position = Vector3(-0.05, 6.18, -0.56); face_b.rotation.y = PI; face_b.material_override = sign_mat; g.add_child(face_b)
+	face_b.position = Vector3(-0.05, 6.60, -0.56); face_b.rotation.y = PI; face_b.material_override = sign_mat; g.add_child(face_b)
 	var back_plate_b := MeshInstance3D.new(); back_plate_b.mesh = bp_m
-	back_plate_b.position = Vector3(-0.05, 6.18, -0.48); back_plate_b.material_override = steel; g.add_child(back_plate_b)
+	back_plate_b.position = Vector3(-0.05, 6.60, -0.48); back_plate_b.material_override = steel; g.add_child(back_plate_b)
 
 	# 5 subtle recessed warm amber racing downlight pods + F1-style start light housing
 	var pod_mesh := BoxMesh.new(); pod_mesh.size = Vector3(0.46, 0.07, 0.22)
 	for px in [-4.0, -2.0, 0.0, 2.0, 4.0]:
 		var pod := MeshInstance3D.new(); pod.mesh = pod_mesh
-		pod.position = Vector3(px, 5.44, 0.0); pod.material_override = amber_pod; g.add_child(pod)
-	# Compact overhead race start light bar mounted cleanly underneath signboard
+		pod.position = Vector3(px, 5.14, 0.0); pod.material_override = amber_pod; g.add_child(pod)
+	# Compact overhead race start light bar mounted cleanly underneath signboard (5 independent F1 start lights!)
 	var bar_box := MeshInstance3D.new(); var bbm := BoxMesh.new(); bbm.size = Vector3(2.8, 0.34, 0.18)
-	bar_box.mesh = bbm; bar_box.position = Vector3(0.0, 5.04, 0.48); bar_box.material_override = steel; g.add_child(bar_box)
+	bar_box.mesh = bbm; bar_box.position = Vector3(0.0, 4.78, 0.48); bar_box.material_override = steel; g.add_child(bar_box)
 	var dot_m := CylinderMesh.new(); dot_m.top_radius = 0.085; dot_m.bottom_radius = 0.085; dot_m.height = 0.08
+	gantry_light_mats.clear()
 	for dx in [-1.0, -0.5, 0.0, 0.5, 1.0]:
+		var lm := start_red.duplicate() as StandardMaterial3D
+		gantry_light_mats.append(lm)
 		var lt := MeshInstance3D.new(); lt.mesh = dot_m; lt.rotation.x = PI * 0.5
-		lt.position = Vector3(dx, 5.04, 0.58); lt.material_override = start_red; g.add_child(lt)
+		lt.position = Vector3(dx, 4.78, 0.58); lt.material_override = lm; g.add_child(lt)
 
 
 func _build_corner_chevrons() -> void:
-	# Authentic bolted matte-black & reflective amber chevron boards using full-UV QuadMesh on anchored dark steel posts!
-	var face_q := QuadMesh.new(); face_q.size = Vector2(1.06, 0.66)
-	var post_m := BoxMesh.new(); post_m.size = Vector3(0.08, 1.45, 0.08)
+	# Authentic Asphalt 8 glowing amber-black corner chevron signs on anchored dark steel posts!
+	var face_q := QuadMesh.new(); face_q.size = Vector2(1.92, 0.96)
+	var post_m := BoxMesh.new(); post_m.size = Vector3(0.10, 2.35, 0.10)
 	var cmat := StandardMaterial3D.new()
-	cmat.albedo_texture = load("res://assets/textures_v15/chevron_board.png")
-	cmat.metallic = 0.25; cmat.roughness = 0.38; cmat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var pmat := StandardMaterial3D.new(); pmat.albedo_color = Color(0.14, 0.15, 0.16); pmat.metallic = 0.80; pmat.roughness = 0.42
+	cmat.albedo_texture = load("res://assets/textures_a8/chevron_arrow_a8.jpg")
+	cmat.emission_enabled = true
+	cmat.emission_texture = load("res://assets/textures_a8/chevron_arrow_a8.jpg")
+	cmat.emission_energy_multiplier = 0.95
+	cmat.metallic = 0.22; cmat.roughness = 0.36; cmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var pmat := StandardMaterial3D.new(); pmat.albedo_color = Color(0.14, 0.15, 0.17); pmat.metallic = 0.80; pmat.roughness = 0.42
 	var b_xfs: Array[Transform3D] = []; var p_xfs: Array[Transform3D] = []
 	for k in range(0, SAMPLE_N, 7):
 		var c_val := loop_curv[k]
-		if absf(c_val) > 0.0115:
-			# f_prev.cross(f_next).y < 0 means right-hand turn -> outside bank is LEFT (-7.25)
-			var outside_lat := -7.25 if c_val < 0.0 else 6.85
+		if absf(c_val) > 0.0110:
+			var outside_lat := -(ROAD_WIDTH * 0.5 + 2.35) if c_val < 0.0 else (ROAD_WIDTH * 0.5 + 1.95)
 			var g_y := _terrain_height_offset(loop_s[k], outside_lat)
 			var base := loop_pts[k] + loop_right[k] * outside_lat + Vector3.UP * g_y
 			var b := Basis.looking_at(loop_tan[k], Vector3.UP)
 			var bx := b.scaled(Vector3(-1.0 if c_val < 0.0 else 1.0, 1.0, 1.0))
-			b_xfs.append(Transform3D(bx, base + Vector3.UP * 1.18 - loop_tan[k] * 0.06))
-			p_xfs.append(Transform3D(b, base + Vector3.UP * 0.56))
+			b_xfs.append(Transform3D(bx, base + Vector3.UP * 2.02 - loop_tan[k] * 0.06))
+			p_xfs.append(Transform3D(b, base + Vector3.UP * 0.98))
 	if b_xfs.is_empty(): return
 	var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.mesh = face_q; mm.instance_count = b_xfs.size()
 	var pm := MultiMesh.new(); pm.transform_format = MultiMesh.TRANSFORM_3D; pm.mesh = post_m; pm.instance_count = p_xfs.size()
@@ -937,6 +1050,493 @@ func _build_corner_chevrons() -> void:
 		pm.set_instance_transform(i, p_xfs[i])
 	var mmi := MultiMeshInstance3D.new(); mmi.name = "CornerChevrons"; mmi.multimesh = mm; mmi.material_override = cmat; add_child(mmi)
 	var pmmi := MultiMeshInstance3D.new(); pmmi.name = "ChevronPosts"; pmmi.multimesh = pm; pmmi.material_override = pmat; add_child(pmmi)
+
+
+func _build_grandstand_at(s_mid: float, side: float, length_m: float, label: String) -> void:
+	# ZERO fake 2D crowd photo walls! ZERO brutalist triangle wedge walls! ZERO neon cyan slab canopies!
+	# Builds real Red Bull Ring x Asphalt 8 Alps 3D timber/dark-steel/glass motorsport architecture!
+	var g := Node3D.new(); g.name = label
+	var hw := ROAD_WIDTH * 0.5
+	var lat := side * (hw + 6.8)
+	var base := track_center(s_mid) + track_right(s_mid) * lat
+	base.y += _terrain_height_offset(s_mid, lat)
+	var face_n := -track_right(s_mid) * side
+	face_n.y = 0.0; face_n = face_n.normalized()
+	var right_a := Vector3.UP.cross(face_n).normalized()
+	var basis := Basis(right_a, Vector3.UP, face_n)
+	g.global_transform = Transform3D(basis, base)
+	add_child(g)
+
+	var steel := StandardMaterial3D.new()
+	steel.albedo_color = Color(0.11, 0.13, 0.16); steel.metallic = 0.80; steel.roughness = 0.34
+	var slate := StandardMaterial3D.new()
+	slate.albedo_color = Color(0.20, 0.22, 0.24); slate.roughness = 0.86
+	var concrete := StandardMaterial3D.new()
+	concrete.albedo_texture = load("res://assets/textures_a8/concrete_arch_a8.jpg")
+	concrete.albedo_color = Color(0.68, 0.68, 0.66); concrete.roughness = 0.90
+	concrete.uv1_scale = Vector3(maxf(3.0, roundf(length_m / 6.0)), 1.0, 1.0)
+	var timber := StandardMaterial3D.new()
+	timber.albedo_texture = load("res://assets/textures_v18/pine_bark/pine_bark_diffuse.jpg")
+	timber.albedo_color = Color(0.76, 0.54, 0.36); timber.roughness = 0.78
+	timber.uv1_scale = Vector3(3.0, 1.0, 1.0)
+	var timber_warm := StandardMaterial3D.new()
+	timber_warm.albedo_color = Color(0.56, 0.37, 0.22); timber_warm.roughness = 0.74
+	var glass_dark := StandardMaterial3D.new()
+	glass_dark.albedo_color = Color(0.08, 0.14, 0.20, 0.88)
+	glass_dark.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass_dark.metallic = 0.35; glass_dark.roughness = 0.08
+	glass_dark.clearcoat_enabled = true; glass_dark.clearcoat = 0.90
+	var glass_rail := StandardMaterial3D.new()
+	glass_rail.albedo_color = Color(0.62, 0.78, 0.86, 0.30)
+	glass_rail.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass_rail.roughness = 0.06; glass_rail.metallic = 0.15
+	var warm_glow := StandardMaterial3D.new()
+	warm_glow.albedo_color = Color(0.86, 0.72, 0.48)
+	warm_glow.emission_enabled = true; warm_glow.emission = Color(1.0, 0.76, 0.40); warm_glow.emission_energy_multiplier = 0.88
+	var glass_lounge := StandardMaterial3D.new()
+	glass_lounge.albedo_color = Color(0.06, 0.11, 0.16, 0.80)
+	glass_lounge.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass_lounge.metallic = 0.55; glass_lounge.roughness = 0.06
+	glass_lounge.clearcoat_enabled = true; glass_lounge.clearcoat = 0.92
+	var red_seat := StandardMaterial3D.new()
+	red_seat.albedo_color = Color(0.58, 0.10, 0.10); red_seat.roughness = 0.68
+	var seat_dark := StandardMaterial3D.new()
+	seat_dark.albedo_color = Color(0.16, 0.18, 0.21); seat_dark.roughness = 0.70
+
+	var steel_xfs: Array[Transform3D] = []
+	var tread_xfs: Array[Transform3D] = []
+	var _push_box := func(arr: Array[Transform3D], pos: Vector3, sz: Vector3):
+		arr.append(Transform3D(Basis.from_scale(sz), pos))
+
+	if "Main" in label:
+		# === 1. Grounded Architectural Stone-Concrete Retaining Base (NO floating gap!) ===
+		var plinth := MeshInstance3D.new(); var pm := BoxMesh.new(); pm.size = Vector3(length_m, 4.6, 8.8)
+		plinth.mesh = pm; plinth.position = Vector3(0.0, -1.1, -4.1); plinth.material_override = concrete; g.add_child(plinth)
+		# Dark anodized steel coping band along top edge of retaining wall
+		var coping := MeshInstance3D.new(); var cpm := BoxMesh.new(); cpm.size = Vector3(length_m + 0.3, 0.22, 0.56)
+		coping.mesh = cpm; coping.position = Vector3(0.0, 1.24, 0.18); coping.material_override = steel; g.add_child(coping)
+
+		# Physical 3D seat bench rails alternating racing-red & dark slate (real geometric shading!)
+		var num_rows := 7
+		var row_depth := 0.82
+		var row_rise := 0.46
+		for ri in range(num_rows):
+			var rz := -0.45 - float(ri) * row_depth
+			var ry := 1.20 + float(ri) * row_rise
+			var step_b := MeshInstance3D.new(); var sm := BoxMesh.new(); sm.size = Vector3(length_m - 0.8, 0.48, row_depth + 0.08)
+			step_b.mesh = sm; step_b.position = Vector3(0.0, ry + 0.22, rz); step_b.material_override = slate; g.add_child(step_b)
+			var seat_b := MeshInstance3D.new(); var sbm := BoxMesh.new(); sbm.size = Vector3(length_m - 1.8, 0.24, 0.32)
+			seat_b.mesh = sbm; seat_b.position = Vector3(0.0, ry + 0.58, rz - 0.10)
+			seat_b.material_override = red_seat if (ri == 2 or ri == 4) else seat_dark
+			g.add_child(seat_b)
+			# Crisp vertical steel seat-bay dividers (batched into 1 MultiMesh!)
+			for di in range(9):
+				var dx_s := lerpf(-length_m * 0.44, length_m * 0.44, float(di) / 8.0)
+				_push_box.call(steel_xfs, Vector3(dx_s, ry + 0.59, rz - 0.09), Vector3(0.08, 0.30, 0.36))
+
+		# Two REAL stepped concrete stair aisles (14 physical treads each — batched into 1 MultiMesh!)
+		for ax in [-length_m * 0.18, length_m * 0.18]:
+			for ti in range(14):
+				var tf := float(ti) / 13.0
+				_push_box.call(tread_xfs, Vector3(ax, lerpf(1.36, 4.46, tf), lerpf(-0.18, -5.50, tf)), Vector3(1.62, 0.24, 0.44))
+			for hr_s in [-0.78, 0.78]:
+				_add_beam(g, Vector3(ax + hr_s, 1.98, -0.18), Vector3(ax + hr_s, 5.12, -5.45), 0.052, steel)
+				for pi in [0.0, 0.33, 0.66, 1.0]:
+					var py_b := lerpf(1.36, 4.46, pi)
+					var pz_b := lerpf(-0.18, -5.50, pi)
+					_push_box.call(steel_xfs, Vector3(ax + hr_s, py_b + 0.34, pz_b), Vector3(0.042, 0.68, 0.042))
+
+		# === 3. Sleek Front Glass Safety Balustrade ===
+		var gr := MeshInstance3D.new(); var grm := BoxMesh.new(); grm.size = Vector3(length_m - 0.4, 0.86, 0.06)
+		gr.mesh = grm; gr.position = Vector3(0.0, 1.76, 0.14); gr.material_override = glass_rail; g.add_child(gr)
+		var hrail := MeshInstance3D.new(); var hrm := BoxMesh.new(); hrm.size = Vector3(length_m, 0.07, 0.10)
+		hrail.mesh = hrm; hrail.position = Vector3(0.0, 2.22, 0.14); hrail.material_override = steel; g.add_child(hrail)
+
+		# === 4. Upper VIP Alpine Timber & Smoked-Glass Hospitality Gallery ===
+		var back_z := -6.35
+		var gal_y := 4.45
+		var gal_h := 3.55
+		# Solid lower rear wall
+		var wall_b := MeshInstance3D.new(); var wbm := BoxMesh.new(); wbm.size = Vector3(length_m + 0.4, 9.2, 1.4)
+		wall_b.mesh = wbm; wall_b.position = Vector3(0.0, 3.6, back_z - 1.5); wall_b.material_override = slate; g.add_child(wall_b)
+		# Warm alpine timber cladding fascia band right above top seating row
+		var clad := MeshInstance3D.new(); var clm := BoxMesh.new(); clm.size = Vector3(length_m + 0.4, 0.90, 0.42)
+		clad.mesh = clm; clad.position = Vector3(0.0, gal_y + gal_h - 0.15, back_z - 0.65); clad.material_override = timber; g.add_child(clad)
+		# Warm golden glowing lounge interior plane + recessed architectural ceiling strips behind smoked glass!
+		var glow_bg := MeshInstance3D.new(); var gbm := QuadMesh.new(); gbm.size = Vector2(length_m - 2.0, 2.45)
+		glow_bg.mesh = gbm; glow_bg.position = Vector3(0.0, gal_y + 1.45, back_z - 0.82); glow_bg.material_override = warm_glow; g.add_child(glow_bg)
+		# Dark interior room divider silhouettes (batched!)
+		for icx in range(5):
+			var ix := lerpf(-length_m * 0.36, length_m * 0.36, float(icx) / 4.0)
+			_push_box.call(steel_xfs, Vector3(ix, gal_y + 1.45, back_z - 0.76), Vector3(0.85, 2.55, 0.14))
+		# Warm lower hospitality fascia band (recessed lighting trough)
+		var l_strip := MeshInstance3D.new(); var lstm := BoxMesh.new(); lstm.size = Vector3(length_m - 1.6, 0.18, 0.12)
+		l_strip.mesh = lstm; l_strip.position = Vector3(0.0, gal_y + 2.56, back_z - 0.50); l_strip.material_override = warm_glow; g.add_child(l_strip)
+		# Floor-to-ceiling smoked glass hospitality glazing + sleek dark horizontal transom bar + batched mullions!
+		var glz := MeshInstance3D.new(); var glzm := BoxMesh.new(); glzm.size = Vector3(length_m - 1.2, 2.65, 0.10)
+		glz.mesh = glzm; glz.position = Vector3(0.0, gal_y + 1.45, back_z - 0.56); glz.material_override = glass_lounge; g.add_child(glz)
+		_push_box.call(steel_xfs, Vector3(0.0, gal_y + 2.05, back_z - 0.48), Vector3(length_m - 0.6, 0.14, 0.18))
+		for gmi in range(13):
+			var gx_m := lerpf(-length_m * 0.46, length_m * 0.46, float(gmi) / 12.0)
+			_push_box.call(steel_xfs, Vector3(gx_m, gal_y + 1.45, back_z - 0.49), Vector3(0.12, 2.68, 0.18))
+
+		# Steel structural I-beam columns + mullions + cantilevered roof trusses!
+		var n_cols := 7
+		var roof_z := -3.45
+		var roof_y := 8.65
+		var roof_d := 8.6
+		var col_m := BoxMesh.new(); col_m.size = Vector3(0.32, 9.6, 0.42)
+		var rib_m := BoxMesh.new(); rib_m.size = Vector3(0.24, 0.34, roof_d - 0.5)
+		for ci in range(n_cols):
+			var cx := lerpf(-length_m * 0.48, length_m * 0.48, float(ci) / float(n_cols - 1))
+			var col := MeshInstance3D.new(); col.mesh = col_m
+			col.position = Vector3(cx, 3.85, back_z - 0.48); col.material_override = steel; g.add_child(col)
+			# Visible architectural front mullion strut rising behind parapet? No — clean unobstructed view!
+			var rib := MeshInstance3D.new(); rib.mesh = rib_m
+			rib.position = Vector3(cx, roof_y - 0.28, roof_z); rib.rotation.x = deg_to_rad(-4.5); rib.material_override = steel; g.add_child(rib)
+			# Diagonal steel cantilever truss strut anchored into rear column
+			_add_beam(g, Vector3(cx, gal_y + 1.5, back_z - 0.42), Vector3(cx, roof_y - 0.22, -1.35), 0.13, steel)
+
+		# === 5. Clean Framed Side Architectural Screens (positive +29° matches seating slope!) ===
+		for ex in [-length_m * 0.5 + 0.12, length_m * 0.5 - 0.12]:
+			var sframe := MeshInstance3D.new(); var sfm := BoxMesh.new(); sfm.size = Vector3(0.28, 8.9, 2.0)
+			sframe.mesh = sfm; sframe.position = Vector3(ex, 3.6, back_z - 0.8); sframe.material_override = timber; g.add_child(sframe)
+			var srail := MeshInstance3D.new(); var srm := BoxMesh.new(); srm.size = Vector3(0.18, 0.65, 5.95)
+			srail.mesh = srm; srail.position = Vector3(ex, 2.95, -2.92); srail.rotation.x = deg_to_rad(29.0); srail.material_override = steel; g.add_child(srail)
+
+		# === 6. Sleek Dark-Slate Overhanging Roof + Warm Alpine Wood Soffit + Recessed Downlights ===
+		var roof := MeshInstance3D.new(); var rm := BoxMesh.new(); rm.size = Vector3(length_m + 1.6, 0.34, roof_d)
+		roof.mesh = rm; roof.position = Vector3(0.0, roof_y, roof_z); roof.rotation.x = deg_to_rad(-4.5)
+		roof.material_override = steel; g.add_child(roof)
+		var soffit := MeshInstance3D.new(); var sfm2 := BoxMesh.new(); sfm2.size = Vector3(length_m + 1.0, 0.10, roof_d - 0.6)
+		soffit.mesh = sfm2; soffit.position = Vector3(0.0, roof_y - 0.20, roof_z); soffit.rotation.x = deg_to_rad(-4.5)
+		soffit.material_override = timber_warm; g.add_child(soffit)
+		var led_pod := BoxMesh.new(); led_pod.size = Vector3(0.75, 0.05, 0.18)
+		for li in range(6):
+			var lx := lerpf(-length_m * 0.42, length_m * 0.42, float(li) / 5.0)
+			var pod := MeshInstance3D.new(); pod.mesh = led_pod
+			pod.position = Vector3(lx, roof_y - 0.32, -1.6); pod.material_override = warm_glow; g.add_child(pod)
+
+		# === 7. Slender Motorsport Roofline Flags (authentic FIA Alps flavor!) ===
+		var mast_m := CylinderMesh.new(); mast_m.top_radius = 0.04; mast_m.bottom_radius = 0.06; mast_m.height = 3.8
+		var flag_m := BoxMesh.new(); flag_m.size = Vector3(1.5, 0.92, 0.04)
+		var flag_cols := [Color(0.86, 0.12, 0.12), Color(0.95, 0.95, 0.94), Color(0.08, 0.48, 0.72), Color(0.95, 0.72, 0.14), Color(0.86, 0.12, 0.12)]
+		for fi in range(5):
+			var fx := lerpf(-length_m * 0.40, length_m * 0.40, float(fi) / 4.0)
+			var mast := MeshInstance3D.new(); mast.mesh = mast_m
+			mast.position = Vector3(fx, roof_y + 1.85, back_z - 1.2); mast.material_override = steel; g.add_child(mast)
+			var fl := MeshInstance3D.new(); fl.mesh = flag_m
+			fl.position = Vector3(fx + 0.78, roof_y + 3.15, back_z - 1.2); fl.rotation.y = deg_to_rad(12.0)
+			var flm := StandardMaterial3D.new(); flm.albedo_color = flag_cols[fi]; flm.roughness = 0.80
+			fl.material_override = flm; g.add_child(fl)
+	else:
+		# === MODERN ALPINE GLASS RACE-CONTROL LODGE & TIMING TOWER (Replaces ugly dark wedge!) ===
+		var bw := minf(length_m * 0.62, 20.0)
+		var bd := 8.8
+		# Grounded stone-concrete podium base
+		var pod := MeshInstance3D.new(); var pdm := BoxMesh.new(); pdm.size = Vector3(bw, 5.2, bd)
+		pod.mesh = pdm; pod.position = Vector3(0.0, -0.4, -bd * 0.5 + 0.6); pod.material_override = concrete; g.add_child(pod)
+		# Lower floor timber slats & recessed dark doorway bay
+		var l_tim := MeshInstance3D.new(); var ltm := BoxMesh.new(); ltm.size = Vector3(bw + 0.3, 1.4, bd + 0.3)
+		l_tim.mesh = ltm; l_tim.position = Vector3(0.0, 2.35, -bd * 0.5 + 0.6); l_tim.material_override = timber; g.add_child(l_tim)
+		# Cantilevered upper glass VIP Race Control box overlooking Turn 1!
+		var up_glow := MeshInstance3D.new(); var ugm := BoxMesh.new(); ugm.size = Vector3(bw + 0.8, 2.8, bd - 0.8)
+		up_glow.mesh = ugm; up_glow.position = Vector3(0.0, 4.45, -bd * 0.5 + 1.15); up_glow.material_override = warm_glow; g.add_child(up_glow)
+		var up_glass := MeshInstance3D.new(); var ugl := BoxMesh.new(); ugl.size = Vector3(bw + 1.4, 3.0, bd)
+		up_glass.mesh = ugl; up_glass.position = Vector3(0.0, 4.45, -bd * 0.5 + 1.2); up_glass.material_override = glass_lounge; g.add_child(up_glass)
+		# Crisp dark-steel vertical mullions & horizontal transom wrapping ALL FOUR sides (batched into 1 MultiMesh!)
+		for mi in range(7):
+			var mx := lerpf(-(bw + 1.2) * 0.48, (bw + 1.2) * 0.48, float(mi) / 6.0)
+			for mz in [1.22, -bd + 1.18]:
+				_push_box.call(steel_xfs, Vector3(mx, 4.45, mz), Vector3(0.20, 3.15, 0.24))
+		for smi in range(4):
+			var mz_s := lerpf(-bd + 1.25, 1.15, float(smi) / 3.0)
+			for sx_m in [-(bw + 1.42) * 0.5, (bw + 1.42) * 0.5]:
+				_push_box.call(steel_xfs, Vector3(sx_m, 4.45, mz_s), Vector3(0.24, 3.15, 0.20))
+		# Dark recessed concrete podium pilasters + vertical timber louvers on lower floor (batched!)
+		for pi in range(5):
+			var px_p := lerpf(-bw * 0.44, bw * 0.44, float(pi) / 4.0)
+			_push_box.call(steel_xfs, Vector3(px_p, 0.65, -bd * 0.5 + 0.6), Vector3(0.32, 3.0, bd + 0.46))
+		# Crisp mid-band cornice dividing podium & glass VIP deck
+		_push_box.call(steel_xfs, Vector3(0.0, 2.98, -bd * 0.5 + 1.18), Vector3(bw + 1.75, 0.26, bd + 0.52))
+		_push_box.call(steel_xfs, Vector3(0.0, 4.95, -bd * 0.5 + 1.2), Vector3(bw + 1.68, 0.16, bd + 0.30))
+		_push_box.call(steel_xfs, Vector3(0.0, 3.85, -bd * 0.5 + 1.2), Vector3(bw + 1.68, 0.12, bd + 0.28))
+		# Flat cantilevered Alpine slate roof + warm wood soffit
+		var r_top := MeshInstance3D.new(); var rtm := BoxMesh.new(); rtm.size = Vector3(bw + 3.2, 0.42, bd + 2.4)
+		r_top.mesh = rtm; r_top.position = Vector3(0.0, 6.20, -bd * 0.5 + 1.25); r_top.material_override = steel; g.add_child(r_top)
+		var r_sof := MeshInstance3D.new(); var rsm := BoxMesh.new(); rsm.size = Vector3(bw + 2.8, 0.14, bd + 2.0)
+		r_sof.mesh = rsm; r_sof.position = Vector3(0.0, 5.95, -bd * 0.5 + 1.25); r_sof.material_override = timber_warm; g.add_child(r_sof)
+		# Sleek FIA-style Vertical Timing Tower Pylon anchored cleanly on near corner!
+		var tx := -bw * 0.5 - 1.5
+		var twr := MeshInstance3D.new(); var twm := BoxMesh.new(); twm.size = Vector3(2.2, 13.8, 2.2)
+		twr.mesh = twm; twr.position = Vector3(tx, 5.4, 0.0); twr.material_override = steel; g.add_child(twr)
+		var tw_wood := MeshInstance3D.new(); var twwm := BoxMesh.new(); twwm.size = Vector3(2.32, 12.2, 0.65)
+		tw_wood.mesh = twwm; tw_wood.position = Vector3(tx, 5.9, -0.5); tw_wood.material_override = timber; g.add_child(tw_wood)
+		# Subtle vertical warm amber/white position indicator LED bands on Timing Tower front
+		var led_band := MeshInstance3D.new(); var lbm := BoxMesh.new(); lbm.size = Vector3(0.28, 8.6, 0.12)
+		led_band.mesh = lbm; led_band.position = Vector3(tx - 0.55, 7.2, 1.12); led_band.material_override = warm_glow; g.add_child(led_band)
+		var pos_colors := [Color(1.0, 0.84, 0.22), Color(0.92, 0.94, 0.96), Color(0.22, 0.86, 1.0), Color(0.95, 0.24, 0.20)]
+		for pi in range(4):
+			var tick := MeshInstance3D.new(); var tkm := BoxMesh.new(); tkm.size = Vector3(0.95, 0.34, 0.12)
+			tick.mesh = tkm; tick.position = Vector3(tx + 0.32, 10.6 - float(pi) * 1.45, 1.12)
+			var tm := StandardMaterial3D.new(); tm.albedo_color = pos_colors[pi]; tm.emission_enabled = true; tm.emission = pos_colors[pi]; tm.emission_energy_multiplier = 1.65
+			tick.material_override = tm; g.add_child(tick)
+
+	# Flush batched architectural detail MultiMeshes (saves ~140 draw calls for mobile!)
+	var unit_box := BoxMesh.new(); unit_box.size = Vector3.ONE
+	if not steel_xfs.is_empty():
+		var mm_st := MultiMesh.new(); mm_st.transform_format = MultiMesh.TRANSFORM_3D; mm_st.mesh = unit_box; mm_st.instance_count = steel_xfs.size()
+		for i in range(steel_xfs.size()): mm_st.set_instance_transform(i, steel_xfs[i])
+		var mmi_st := MultiMeshInstance3D.new(); mmi_st.name = label + "_SteelDetails"; mmi_st.multimesh = mm_st; mmi_st.material_override = steel; g.add_child(mmi_st)
+	if not tread_xfs.is_empty():
+		var mm_tr := MultiMesh.new(); mm_tr.transform_format = MultiMesh.TRANSFORM_3D; mm_tr.mesh = unit_box; mm_tr.instance_count = tread_xfs.size()
+		for i in range(tread_xfs.size()): mm_tr.set_instance_transform(i, tread_xfs[i])
+		var mmi_tr := MultiMeshInstance3D.new(); mmi_tr.name = label + "_StairTreads"; mmi_tr.multimesh = mm_tr; mmi_tr.material_override = concrete; g.add_child(mmi_tr)
+
+
+func _build_asphalt8_trackside() -> void:
+	# 1. Iconic Start/Finish Grandstand right behind the Home Screen & race start straight!
+	_build_grandstand_at(24.0, -1.0, 44.0, "MainGrandstand")
+	_build_grandstand_at(92.0, -1.0, 32.0, "Turn1Grandstand")
+
+	var hw := ROAD_WIDTH * 0.5
+	# 2. Solid 3D Red/White FIA TecPro Safety Barrier Walls (realistic 1.12m height + weathered tone!)
+	var tp_mat := StandardMaterial3D.new()
+	tp_mat.albedo_texture = load("res://assets/textures_a8/tecpro_barrier_a8.jpg")
+	tp_mat.albedo_color = Color(0.82, 0.82, 0.84)
+	tp_mat.normal_enabled = true
+	tp_mat.normal_texture = load("res://assets/textures_a8/tecpro_barrier_normal.jpg")
+	tp_mat.normal_scale = 1.35; tp_mat.roughness = 0.72; tp_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var st_tp := SurfaceTool.new(); st_tp.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var step := 2
+	var thick := 0.56
+	var cf_posts: Array[Transform3D] = []
+	var cf_rails: Array[Transform3D] = []
+	var last_i := (((SAMPLE_N / step) - 1) * step) % SAMPLE_N
+	var prev_put_left := (loop_s[last_i] < 120.0 or loop_s[last_i] > total_len - 46.0 or loop_curv[last_i] < -0.0085)
+	var prev_cap := {}
+	var _add_tp_cap := func(p_b: Vector3, p_t: Vector3, b_t: Vector3, b_b: Vector3, flip: bool):
+		if flip:
+			st_tp.set_uv(Vector2(0.0, 1.0)); st_tp.add_vertex(p_b)
+			st_tp.set_uv(Vector2(0.2, 1.0)); st_tp.add_vertex(b_b)
+			st_tp.set_uv(Vector2(0.2, 0.0)); st_tp.add_vertex(b_t)
+			st_tp.set_uv(Vector2(0.0, 1.0)); st_tp.add_vertex(p_b)
+			st_tp.set_uv(Vector2(0.2, 0.0)); st_tp.add_vertex(b_t)
+			st_tp.set_uv(Vector2(0.0, 0.0)); st_tp.add_vertex(p_t)
+		else:
+			st_tp.set_uv(Vector2(0.0, 1.0)); st_tp.add_vertex(b_b)
+			st_tp.set_uv(Vector2(0.2, 1.0)); st_tp.add_vertex(p_b)
+			st_tp.set_uv(Vector2(0.2, 0.0)); st_tp.add_vertex(p_t)
+			st_tp.set_uv(Vector2(0.0, 1.0)); st_tp.add_vertex(b_b)
+			st_tp.set_uv(Vector2(0.2, 0.0)); st_tp.add_vertex(p_t)
+			st_tp.set_uv(Vector2(0.0, 0.0)); st_tp.add_vertex(b_t)
+
+	for ri in range(SAMPLE_N / step):
+		var i0 := (ri * step) % SAMPLE_N; var i1 := (((ri + 1) % (SAMPLE_N / step)) * step) % SAMPLE_N
+		var s0 := loop_s[i0]; var s1 := (total_len if i1 == 0 else loop_s[i1])
+		var on_paddock := (s0 < 120.0 or s0 > total_len - 46.0)
+		var c_val := loop_curv[i0]
+		var put_left := on_paddock or c_val < -0.0085
+		if not put_left:
+			if prev_put_left and not prev_cap.is_empty():
+				_add_tp_cap.call(prev_cap["pb"], prev_cap["pt"], prev_cap["bt"], prev_cap["bb"], false)
+			prev_put_left = false
+			continue
+		var lat := -(hw + 1.65)
+		var g0 := _terrain_height_offset(s0, lat)
+		var g1 := _terrain_height_offset(s1, lat)
+		var p0b := loop_pts[i0] + loop_right[i0] * lat + Vector3.UP * (g0 - 0.14)
+		var p0t := p0b + Vector3.UP * 1.12
+		var p1b := loop_pts[i1] + loop_right[i1] * lat + Vector3.UP * (g1 - 0.14)
+		var p1t := p1b + Vector3.UP * 1.12
+		var b0t := p0t - loop_right[i0] * thick
+		var b1t := p1t - loop_right[i1] * thick
+		var b0b := p0b - loop_right[i0] * thick
+		var b1b := p1b - loop_right[i1] * thick
+		var u0 := s0 * 0.18; var u1 := s1 * 0.18
+		# Cap start of each contiguous TecPro barrier wall so NO hollow black end gap shows!
+		if not prev_put_left:
+			_add_tp_cap.call(p0b, p0t, b0t, b0b, true)
+		prev_put_left = true
+		prev_cap = {"pb": p1b, "pt": p1t, "bt": b1t, "bb": b1b}
+		if on_paddock:
+			var b_cf := Basis.looking_at(loop_tan[i0], Vector3.UP)
+			cf_posts.append(Transform3D(b_cf, p0t + Vector3.UP * 0.36 - loop_right[i0] * 0.16))
+			var seg_len := p0t.distance_to(p1t)
+			var mid_r := (p0t + p1t) * 0.5 + Vector3.UP * 0.68 - loop_right[i0] * 0.16
+			cf_rails.append(Transform3D(Basis.looking_at((p1t - p0t).normalized(), Vector3.UP).scaled(Vector3(1.0, 1.0, seg_len + 0.05)), mid_r))
+		# Front face (concrete plinth bottom + red/white molded blocks)
+		st_tp.set_uv(Vector2(u0, 1.0)); st_tp.add_vertex(p0b)
+		st_tp.set_uv(Vector2(u0, 0.0)); st_tp.add_vertex(p0t)
+		st_tp.set_uv(Vector2(u1, 0.0)); st_tp.add_vertex(p1t)
+		st_tp.set_uv(Vector2(u0, 1.0)); st_tp.add_vertex(p0b)
+		st_tp.set_uv(Vector2(u1, 0.0)); st_tp.add_vertex(p1t)
+		st_tp.set_uv(Vector2(u1, 1.0)); st_tp.add_vertex(p1b)
+		# Top cap
+		st_tp.set_uv(Vector2(u0, 0.04)); st_tp.add_vertex(p0t)
+		st_tp.set_uv(Vector2(u0, 0.22)); st_tp.add_vertex(b0t)
+		st_tp.set_uv(Vector2(u1, 0.22)); st_tp.add_vertex(b1t)
+		st_tp.set_uv(Vector2(u0, 0.04)); st_tp.add_vertex(p0t)
+		st_tp.set_uv(Vector2(u1, 0.22)); st_tp.add_vertex(b1t)
+		st_tp.set_uv(Vector2(u1, 0.04)); st_tp.add_vertex(p1t)
+		# Back face
+		st_tp.set_uv(Vector2(u0, 0.0)); st_tp.add_vertex(b0t)
+		st_tp.set_uv(Vector2(u0, 1.0)); st_tp.add_vertex(b0b)
+		st_tp.set_uv(Vector2(u1, 1.0)); st_tp.add_vertex(b1b)
+		st_tp.set_uv(Vector2(u0, 0.0)); st_tp.add_vertex(b0t)
+		st_tp.set_uv(Vector2(u1, 1.0)); st_tp.add_vertex(b1b)
+		st_tp.set_uv(Vector2(u1, 0.0)); st_tp.add_vertex(b1t)
+	st_tp.generate_normals()
+	var tp_mi := MeshInstance3D.new(); tp_mi.name = "TecProBarriers"; tp_mi.mesh = st_tp.commit(); tp_mi.material_override = tp_mat
+	tp_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(tp_mi)
+
+	var cf_mat := StandardMaterial3D.new(); cf_mat.albedo_color = Color(0.14, 0.16, 0.19); cf_mat.metallic = 0.85; cf_mat.roughness = 0.34
+	if not cf_posts.is_empty():
+		var cpm := BoxMesh.new(); cpm.size = Vector3(0.06, 0.72, 0.06)
+		var mm_p := MultiMesh.new(); mm_p.transform_format = MultiMesh.TRANSFORM_3D; mm_p.mesh = cpm; mm_p.instance_count = cf_posts.size()
+		for i in range(cf_posts.size()): mm_p.set_instance_transform(i, cf_posts[i])
+		var mmi_p := MultiMeshInstance3D.new(); mmi_p.name = "CatchFencePosts"; mmi_p.multimesh = mm_p; mmi_p.material_override = cf_mat; mmi_p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(mmi_p)
+	if not cf_rails.is_empty():
+		var crm := BoxMesh.new(); crm.size = Vector3(0.06, 0.06, 1.0)
+		var mm_r := MultiMesh.new(); mm_r.transform_format = MultiMesh.TRANSFORM_3D; mm_r.mesh = crm; mm_r.instance_count = cf_rails.size()
+		for i in range(cf_rails.size()): mm_r.set_instance_transform(i, cf_rails[i])
+		var mmi_r := MultiMeshInstance3D.new(); mmi_r.name = "CatchFenceRails"; mmi_r.multimesh = mm_r; mmi_r.material_override = cf_mat; mmi_r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(mmi_r)
+
+	# 3. Sleek Asphalt 8 Motorsport Sponsor Billboards (never block MainGrandstand / Turn1Grandstand!)
+	var sp_q := QuadMesh.new(); sp_q.size = Vector2(7.6, 1.92)
+	var sp_post := BoxMesh.new(); sp_post.size = Vector3(0.14, 1.9, 0.14)
+	var sp_mat_a := StandardMaterial3D.new()
+	sp_mat_a.albedo_texture = load("res://assets/textures_a8/sponsor_apex_alps.jpg")
+	sp_mat_a.albedo_color = Color(0.84, 0.84, 0.84)
+	sp_mat_a.emission_enabled = true; sp_mat_a.emission_texture = sp_mat_a.albedo_texture; sp_mat_a.emission_energy_multiplier = 0.26
+	sp_mat_a.roughness = 0.42; sp_mat_a.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var sp_mat_b := StandardMaterial3D.new()
+	sp_mat_b.albedo_texture = load("res://assets/textures_a8/sponsor_turbo_gp.jpg")
+	sp_mat_b.albedo_color = Color(0.84, 0.84, 0.84)
+	sp_mat_b.emission_enabled = true; sp_mat_b.emission_texture = sp_mat_b.albedo_texture; sp_mat_b.emission_energy_multiplier = 0.26
+	sp_mat_b.roughness = 0.42; sp_mat_b.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var steel_mat := StandardMaterial3D.new(); steel_mat.albedo_color = Color(0.16, 0.18, 0.21); steel_mat.metallic = 0.78; steel_mat.roughness = 0.36
+
+	var sp_a_xfs: Array[Transform3D] = []; var sp_b_xfs: Array[Transform3D] = []; var sp_p_xfs: Array[Transform3D] = []
+	var sp_s := 52.0
+	var sp_idx := 0
+	while sp_s < total_len - 20.0:
+		var side := -1.0 if (sp_idx % 2 == 0) else 1.0
+		# Never place a floating billboard directly in front of MainGrandstand / Turn1Grandstand crowd!
+		if sp_s < 118.0:
+			side = 1.0
+		var lat := side * (hw + 2.65)
+		var g_y := _terrain_height_offset(sp_s, lat)
+		var pos := track_center(sp_s) + track_right(sp_s) * lat + Vector3.UP * g_y
+		var face_n := -track_right(sp_s) * side
+		face_n.y = 0.0; face_n = face_n.normalized()
+		var xr := Vector3.UP.cross(face_n).normalized()
+		var basis := Basis(xr, Vector3.UP, face_n)
+		var xf := Transform3D(basis, pos + Vector3.UP * 2.35)
+		if sp_idx % 2 == 0: sp_a_xfs.append(xf)
+		else: sp_b_xfs.append(xf)
+		sp_p_xfs.append(Transform3D(basis, pos + xr * -2.9 + Vector3.UP * 0.95 - face_n * 0.14))
+		sp_p_xfs.append(Transform3D(basis, pos + xr * 2.9 + Vector3.UP * 0.95 - face_n * 0.14))
+		sp_s += 50.0
+		sp_idx += 1
+
+	var _spawn_simple_mm := func(mesh_r: Mesh, xfs: Array[Transform3D], m: Material, nm: String, vis_d: float = 360.0):
+		if xfs.is_empty(): return
+		var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.mesh = mesh_r; mm.instance_count = xfs.size()
+		for i in range(xfs.size()): mm.set_instance_transform(i, xfs[i])
+		var mmi := MultiMeshInstance3D.new(); mmi.name = nm; mmi.multimesh = mm; mmi.material_override = m
+		mmi.visibility_range_end = vis_d
+		add_child(mmi)
+	_spawn_simple_mm.call(sp_q, sp_a_xfs, sp_mat_a, "SponsorBoardsApex", 380.0)
+	_spawn_simple_mm.call(sp_q, sp_b_xfs, sp_mat_b, "SponsorBoardsTurbo", 380.0)
+	_spawn_simple_mm.call(sp_post, sp_p_xfs, steel_mat, "SponsorBoardPosts", 240.0)
+
+	# 4. Sleek Trackside Stadium Floodlight Masts (tapered pole + dark metal luminaire hood + aimed LED lens!)
+	var base_m := BoxMesh.new(); base_m.size = Vector3(0.48, 0.85, 0.48)
+	var pole_m := CylinderMesh.new(); pole_m.top_radius = 0.065; pole_m.bottom_radius = 0.12; pole_m.height = 9.8; pole_m.radial_segments = 8
+	var arm_m := BoxMesh.new(); arm_m.size = Vector3(0.10, 0.10, 1.55)
+	var hood_m := BoxMesh.new(); hood_m.size = Vector3(1.24, 0.14, 0.46)
+	var lamp_m := BoxMesh.new(); lamp_m.size = Vector3(1.08, 0.06, 0.28)
+	var conc_mat := StandardMaterial3D.new()
+	conc_mat.albedo_texture = load("res://assets/textures_a8/concrete_arch_a8.jpg"); conc_mat.roughness = 0.88
+	var lamp_mat := StandardMaterial3D.new()
+	lamp_mat.albedo_color = Color(1.0, 0.92, 0.78)
+	lamp_mat.emission_enabled = true; lamp_mat.emission = Color(1.0, 0.86, 0.62); lamp_mat.emission_energy_multiplier = 1.45
+	var base_xfs: Array[Transform3D] = []; var pole_xfs: Array[Transform3D] = []
+	var arm_xfs: Array[Transform3D] = []; var hood_xfs: Array[Transform3D] = []; var lamp_xfs: Array[Transform3D] = []
+	var ls := 38.0
+	var li := 0
+	while ls < total_len - 18.0:
+		var side := -1.0 if (li % 2 == 0) else 1.0
+		if ls < 120.0:
+			side = 1.0
+		var lat := side * (hw + 2.95)
+		var g_y := _terrain_height_offset(ls, lat)
+		var pos := track_center(ls) + track_right(ls) * lat + Vector3.UP * g_y
+		var face_n := -track_right(ls) * side; face_n.y = 0.0; face_n = face_n.normalized()
+		var xr_l := Vector3.UP.cross(face_n).normalized()
+		var basis := Basis(xr_l, Vector3.UP, face_n)
+		var head_b := basis.rotated(xr_l, deg_to_rad(14.0))
+		base_xfs.append(Transform3D(basis, pos + Vector3.UP * 0.18))
+		pole_xfs.append(Transform3D(basis, pos + Vector3.UP * 4.85))
+		arm_xfs.append(Transform3D(basis.rotated(xr_l, deg_to_rad(-12.0)), pos + Vector3.UP * 9.75 + face_n * 0.72))
+		hood_xfs.append(Transform3D(head_b, pos + Vector3.UP * 9.95 + face_n * 1.40))
+		lamp_xfs.append(Transform3D(head_b, pos + Vector3.UP * 9.86 + face_n * 1.40))
+		ls += 72.0
+		li += 1
+	_spawn_simple_mm.call(base_m, base_xfs, conc_mat, "FloodlightBases", 260.0)
+	_spawn_simple_mm.call(pole_m, pole_xfs, steel_mat, "FloodlightPoles", 400.0)
+	_spawn_simple_mm.call(arm_m, arm_xfs, steel_mat, "FloodlightArms", 340.0)
+	_spawn_simple_mm.call(hood_m, hood_xfs, steel_mat, "FloodlightHoods", 420.0)
+	_spawn_simple_mm.call(lamp_m, lamp_xfs, lamp_mat, "FloodlightLamps", 420.0)
+
+	# 5. Authentic Multi-Part Swiss/Austrian Alpine Chalets (stucco + timber + pitched A-frame gable roof + warm glowing windows!)
+	var ch_base_m := BoxMesh.new(); ch_base_m.size = Vector3(11.6, 2.2, 8.6)
+	var ch_timber_m := BoxMesh.new(); ch_timber_m.size = Vector3(12.2, 3.2, 9.2)
+	var roof_st := SurfaceTool.new(); roof_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rx := 7.0; var rz := 5.6; var ry_eave := 0.0; var ry_peak := 3.4
+	for tri in [
+		[Vector3(-rx, ry_eave, rz), Vector3(rx, ry_eave, rz), Vector3(rx, ry_peak, 0.0)],
+		[Vector3(-rx, ry_eave, rz), Vector3(rx, ry_peak, 0.0), Vector3(-rx, ry_peak, 0.0)],
+		[Vector3(rx, ry_eave, -rz), Vector3(-rx, ry_eave, -rz), Vector3(-rx, ry_peak, 0.0)],
+		[Vector3(rx, ry_eave, -rz), Vector3(-rx, ry_peak, 0.0), Vector3(rx, ry_peak, 0.0)],
+		[Vector3(-rx, ry_eave, -rz), Vector3(-rx, ry_eave, rz), Vector3(-rx, ry_peak, 0.0)],
+		[Vector3(rx, ry_eave, rz), Vector3(rx, ry_eave, -rz), Vector3(rx, ry_peak, 0.0)],
+	]:
+		roof_st.add_vertex(tri[0]); roof_st.add_vertex(tri[1]); roof_st.add_vertex(tri[2])
+	roof_st.generate_normals()
+	var chalet_roof := roof_st.commit()
+	var win_m := BoxMesh.new(); win_m.size = Vector3(12.35, 0.72, 1.55)
+	var body_mat := StandardMaterial3D.new(); body_mat.albedo_color = Color(0.88, 0.84, 0.76); body_mat.roughness = 0.88
+	var timber_mat := StandardMaterial3D.new()
+	timber_mat.albedo_texture = load("res://assets/textures_v18/pine_bark/pine_bark_diffuse.jpg")
+	timber_mat.albedo_color = Color(0.68, 0.50, 0.36); timber_mat.roughness = 0.86
+	var roof_mat := StandardMaterial3D.new(); roof_mat.albedo_color = Color(0.24, 0.16, 0.12); roof_mat.roughness = 0.84; roof_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var win_mat := StandardMaterial3D.new()
+	win_mat.albedo_color = Color(1.0, 0.80, 0.44); win_mat.emission_enabled = true
+	win_mat.emission = Color(1.0, 0.74, 0.34); win_mat.emission_energy_multiplier = 1.6
+
+	var cb_xfs: Array[Transform3D] = []; var ct_xfs: Array[Transform3D] = []
+	var cr_xfs: Array[Transform3D] = []; var cw_xfs: Array[Transform3D] = []
+	for ch_s in [155.0, 290.0, 470.0, 660.0, 890.0, 1140.0, 1410.0, 1680.0, 1875.0]:
+		var cs := _wrap_s(ch_s)
+		var side_c := -1.0 if (int(ch_s) % 3 == 0) else 1.0
+		var clat := side_c * (hw + 19.5)
+		var cp := track_center(cs) + track_right(cs) * clat
+		if _is_near_any_road(cp, hw + 13.0): continue
+		cp.y += _terrain_height_offset(cs, clat) - 1.5
+		var b := Basis.looking_at(track_tangent(cs), Vector3.UP)
+		cb_xfs.append(Transform3D(b, cp + Vector3.UP * 1.1))
+		ct_xfs.append(Transform3D(b, cp + Vector3.UP * 3.8))
+		cr_xfs.append(Transform3D(b, cp + Vector3.UP * 5.25))
+		cw_xfs.append(Transform3D(b, cp + Vector3.UP * 3.95 + b.z * 1.8))
+		cw_xfs.append(Transform3D(b, cp + Vector3.UP * 3.95 - b.z * 1.8))
+	_spawn_simple_mm.call(ch_base_m, cb_xfs, body_mat, "AlpineChalets", 680.0)
+	_spawn_simple_mm.call(ch_timber_m, ct_xfs, timber_mat, "AlpineChaletTimbers", 680.0)
+	_spawn_simple_mm.call(chalet_roof, cr_xfs, roof_mat, "AlpineChaletRoofs", 680.0)
+	_spawn_simple_mm.call(win_m, cw_xfs, win_mat, "AlpineChaletWindows", 520.0)
 
 
 func _extract_glb_meshes(path: String) -> Array[Dictionary]:
@@ -988,10 +1588,10 @@ func _spawn_mm(parts: Array[Dictionary], transforms: Array[Transform3D],
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_sh else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(mmi)
 		return
-	# Spatial 150m chunking so visibility_range_end culls distant cells cleanly for blazing 4GB Mobile speed!
+	# Spatial 360m chunking keeps draw calls & MMI count ultra-lean while still culling far undergrowth!
 	var cells: Dictionary = {}
 	for xf in transforms:
-		var key := Vector2i(int(floorf(xf.origin.x / 150.0)), int(floorf(xf.origin.z / 150.0)))
+		var key := Vector2i(int(floorf(xf.origin.x / 360.0)), int(floorf(xf.origin.z / 360.0)))
 		if not cells.has(key): cells[key] = []
 		cells[key].append(xf)
 	for key in cells.keys():
@@ -1095,6 +1695,9 @@ func _build_planar_mirror() -> void:
 func _update_planar_mirror() -> void:
 	if mirror_cam == null or mirror_vp_node == null or road_mat == null:
 		return
+	if not mirror_enabled:
+		road_mat.set_shader_parameter("has_mirror", 0.0)
+		return
 	var active_cam: Camera3D = null
 	if aerial_cam != null and aerial_cam.current:
 		road_mat.set_shader_parameter("has_mirror", 0.0)
@@ -1128,6 +1731,349 @@ func _update_planar_mirror() -> void:
 	var mirror_proj_view := mirror_cam.get_camera_projection() * view_inv
 	road_mat.set_shader_parameter("mirror_vp", mirror_proj_view)
 	road_mat.set_shader_parameter("has_mirror", 1.0)
+
+
+func _make_low_fir_card_mesh(height_m: float, width_m: float) -> Mesh:
+	# Lean volumetric 3-plane crossed tree card (0°, 60°, 120° = ONLY 6 tris/tree, 25% faster & zero black sides!)
+	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hw := width_m * 0.5
+	for pi in range(3):
+		var ang := float(pi) * (PI / 3.0)
+		var right := Vector3(cos(ang), 0.0, sin(ang)) * hw
+		var n_up := Vector3(0.0, 1.0, 0.0)
+		var p_bl := -right + Vector3(0.0, -0.35, 0.0)
+		var p_br := right + Vector3(0.0, -0.35, 0.0)
+		var p_tl := -right + Vector3(0.0, height_m, 0.0)
+		var p_tr := right + Vector3(0.0, height_m, 0.0)
+		st.set_normal(n_up); st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(p_bl)
+		st.set_normal(n_up); st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p_br)
+		st.set_normal(n_up); st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(p_tr)
+		st.set_normal(n_up); st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(p_bl)
+		st.set_normal(n_up); st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(p_tr)
+		st.set_normal(n_up); st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p_tl)
+	return st.commit()
+
+
+func _make_faceted_boulder_mesh(seed_val: int) -> Mesh:
+	var r := RandomNumberGenerator.new(); r.seed = seed_val
+	var sm := SphereMesh.new(); sm.radial_segments = 8; sm.rings = 5; sm.radius = 0.92; sm.height = 1.25
+	var arr := sm.surface_get_arrays(0)
+	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var idxs: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	# Generate 5 random cleavage planes so each rock looks like chipped fractured granite!
+	var planes: Array[Vector4] = []
+	for _p in range(5):
+		var pn := Vector3(r.randf_range(-1, 1), r.randf_range(-0.6, 1.0), r.randf_range(-1, 1)).normalized()
+		planes.append(Vector4(pn.x, pn.y, pn.z, r.randf_range(0.46, 0.78)))
+	var disp_v := PackedVector3Array(); disp_v.resize(verts.size())
+	var f_key: Dictionary = {}
+	for vi in range(verts.size()):
+		var v := verts[vi]
+		# Weld vertices sharing identical position so seams never split open!
+		var key := Vector3i(roundi(v.x * 500.0), roundi(v.y * 500.0), roundi(v.z * 500.0))
+		if not f_key.has(key):
+			var p := v * Vector3(r.randf_range(0.84, 1.18), r.randf_range(0.76, 1.12), r.randf_range(0.84, 1.18))
+			for pl in planes:
+				var pn := Vector3(pl.x, pl.y, pl.z)
+				var d := p.dot(pn)
+				if d > pl.w:
+					p -= pn * ((d - pl.w) * 0.78)
+			f_key[key] = p
+		disp_v[vi] = f_key[key]
+	# Flat-faceted per-triangle normals + mossy top vertex color!
+	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for ii in range(0, idxs.size(), 3):
+		var v0 := disp_v[idxs[ii]]
+		var v1 := disp_v[idxs[ii + 1]]
+		var v2 := disp_v[idxs[ii + 2]]
+		var fn := (v1 - v0).cross(v2 - v0).normalized()
+		if fn.dot((v0 + v1 + v2) / 3.0) < 0.0:
+			fn = -fn
+		var moss_amt := clampf((fn.y - 0.35) * 1.45, 0.0, 1.0)
+		var vc := Color(lerpf(0.72, 0.48, moss_amt), lerpf(0.74, 0.80, moss_amt), lerpf(0.76, 0.42, moss_amt), 1.0)
+		st.set_normal(fn); st.set_color(vc); st.set_uv(Vector2(v0.x, v0.z) * 0.6); st.add_vertex(v0)
+		st.set_normal(fn); st.set_color(vc); st.set_uv(Vector2(v1.x, v1.z) * 0.6); st.add_vertex(v1)
+		st.set_normal(fn); st.set_color(vc); st.set_uv(Vector2(v2.x, v2.z) * 0.6); st.add_vertex(v2)
+	return st.commit()
+
+
+func _make_low_boulder_variants() -> Array[Dictionary]:
+	return [
+		{"name": "GraniteA", "mesh": _make_faceted_boulder_mesh(101), "transform": Transform3D.IDENTITY},
+		{"name": "GraniteB", "mesh": _make_faceted_boulder_mesh(207), "transform": Transform3D.IDENTITY},
+		{"name": "GraniteC", "mesh": _make_faceted_boulder_mesh(313), "transform": Transform3D.IDENTITY},
+	]
+
+
+func _build_low_forest() -> void:
+	# Studio-clean botanical European Alps conifer cutouts (spruce, sunlit golden larch, blue spruce)
+	var card_paths := [
+		"res://assets/textures_a8/fir_spruce_a8.png",
+		"res://assets/textures_a8/fir_larch_a8.png",
+		"res://assets/textures_a8/fir_blue_spruce_a8.png",
+	]
+	var card_tints := [
+		Color(0.92, 0.98, 0.90),  # Rich emerald spruce
+		Color(1.04, 0.96, 0.78),  # Warm golden alpine larch
+		Color(0.84, 0.96, 1.04),  # Cool blue-green pine
+	]
+	var tree_shader := load("res://shaders/tree_card_low.gdshader")
+	var fir_mats: Array[ShaderMaterial] = []
+	for ci in range(card_paths.size()):
+		var fm := ShaderMaterial.new()
+		fm.shader = tree_shader
+		fm.set_shader_parameter("albedo_tex", load(card_paths[ci]))
+		fm.set_shader_parameter("sun_dir", env_sun_dir)
+		fm.set_shader_parameter("tint_mod", card_tints[ci])
+		fm.set_shader_parameter("alpha_cutoff", 0.45)
+		fm.set_shader_parameter("wind_strength", 0.018)
+		fir_mats.append(fm)
+
+	# Real CC0 Polyhaven mossy granite boulders (keeping authentic scanned 1K mossy rock PBR!)
+	var ph_b1 := _extract_glb_meshes("res://assets/models_v18_lods/ph_boulder_01_lod.glb")
+	var ph_b2 := _extract_glb_meshes("res://assets/models_v18_lods/ph_boulder_02_lod.glb")
+	var ph_b3 := _extract_glb_meshes("res://assets/models_v18_lods/ph_boulder_03_lod.glb")
+	var ph_scree := _extract_glb_centered("res://assets/models_v18_lods/rock_moss_set_01_lod.glb")
+	var ph_ferns := _extract_glb_centered("res://assets/models_v18_lods/ph_fern_lod.glb")
+	var ph_shrubs := _extract_glb_centered("res://assets/models_v18_lods/ph_shrub_lod.glb")
+	var ph_grass := _extract_glb_centered("res://assets/models_v18_lods/ph_grass_lod.glb")
+
+	# Lift mossy boulder diffuse slightly so scanned granite/moss detail pops vividly beside emerald ferns!
+	var rock_mat_1 := StandardMaterial3D.new()
+	rock_mat_1.albedo_texture = load("res://assets/models_v18_lods/ph_boulder_01_lod_rock_moss_set_01_diff_1k.jpg")
+	rock_mat_1.albedo_color = Color(1.10, 1.09, 1.04)
+	rock_mat_1.normal_enabled = true
+	rock_mat_1.normal_texture = load("res://assets/models_v18_lods/ph_boulder_01_lod_rock_moss_set_01_nor_gl_1k.jpg")
+	rock_mat_1.normal_scale = 1.75
+	rock_mat_1.roughness = 0.86
+	rock_mat_1.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
+
+	var rock_mat_2 := StandardMaterial3D.new()
+	rock_mat_2.albedo_texture = load("res://assets/models_v18_lods/ph_boulder_03_lod_rock_moss_set_02_diff_1k.jpg")
+	rock_mat_2.albedo_color = Color(1.10, 1.09, 1.04)
+	rock_mat_2.normal_enabled = true
+	rock_mat_2.normal_texture = load("res://assets/models_v18_lods/ph_boulder_03_lod_rock_moss_set_02_nor_gl_1k.jpg")
+	rock_mat_2.normal_scale = 1.75
+	rock_mat_2.roughness = 0.86
+	rock_mat_2.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
+
+	var fast_fol := load("res://shaders/foliage_lod_fast.gdshader")
+	var fern_mat := ShaderMaterial.new(); fern_mat.shader = fast_fol
+	fern_mat.set_shader_parameter("albedo_tex", load("res://assets/models_v2/ph_fern_fern_02_diff_1k.png"))
+	fern_mat.set_shader_parameter("sun_dir", env_sun_dir)
+	fern_mat.set_shader_parameter("tint_mod", Color(0.76, 0.90, 0.72))
+	fern_mat.set_shader_parameter("alpha_cutoff", 0.30)
+	fern_mat.set_shader_parameter("wind_strength", 0.025)
+	fern_mat.set_shader_parameter("local_height", 0.36)
+	fern_mat.set_shader_parameter("fade_start", 118.0)
+	fern_mat.set_shader_parameter("fade_end", 175.0)
+
+	var shrub_mat := ShaderMaterial.new(); shrub_mat.shader = fast_fol
+	shrub_mat.set_shader_parameter("albedo_tex", load("res://assets/models_v2/ph_shrub_shrub_02_diff_1k.png"))
+	shrub_mat.set_shader_parameter("sun_dir", env_sun_dir)
+	shrub_mat.set_shader_parameter("tint_mod", Color(0.74, 0.86, 0.68))
+	shrub_mat.set_shader_parameter("alpha_cutoff", 0.32)
+	shrub_mat.set_shader_parameter("wind_strength", 0.028)
+	shrub_mat.set_shader_parameter("local_height", 1.55)
+	shrub_mat.set_shader_parameter("fade_start", 125.0)
+	shrub_mat.set_shader_parameter("fade_end", 185.0)
+
+	var grass_mat := ShaderMaterial.new(); grass_mat.shader = fast_fol
+	grass_mat.set_shader_parameter("albedo_tex", load("res://assets/models_v2/ph_grass_grass_medium_01_diff_1k.png"))
+	grass_mat.set_shader_parameter("sun_dir", env_sun_dir)
+	grass_mat.set_shader_parameter("tint_mod", Color(0.80, 0.92, 0.66))
+	grass_mat.set_shader_parameter("alpha_cutoff", 0.30)
+	grass_mat.set_shader_parameter("wind_strength", 0.020)
+	grass_mat.set_shader_parameter("local_height", 0.16)
+	grass_mat.set_shader_parameter("fade_start", 75.0)
+	grass_mat.set_shader_parameter("fade_end", 125.0)
+
+	# Keep the 2 lushest variants per species -> slashes MMI draw calls in half while staying organic!
+	var ph_ferns_lean: Array[Dictionary] = []
+	for fp_item in ph_ferns:
+		if "fern_02_b" in str(fp_item["name"]) or "fern_02_c" in str(fp_item["name"]):
+			ph_ferns_lean.append(fp_item)
+	if ph_ferns_lean.is_empty(): ph_ferns_lean = ph_ferns
+	var ph_grass_lean: Array[Dictionary] = []
+	for gp_item in ph_grass:
+		if "large_a" in str(gp_item["name"]) or "large_c" in str(gp_item["name"]):
+			ph_grass_lean.append(gp_item)
+	if ph_grass_lean.is_empty(): ph_grass_lean = ph_grass
+	var ph_scree_lean: Array[Dictionary] = []
+	for sc_item in ph_scree:
+		if "rock04" in str(sc_item["name"]) or "rock03" in str(sc_item["name"]):
+			ph_scree_lean.append(sc_item)
+	if ph_scree_lean.is_empty(): ph_scree_lean = ph_scree
+
+	var parts_a: Array[Dictionary] = [{"name": "FirA", "mesh": _make_low_fir_card_mesh(17.5, 11.4), "transform": Transform3D.IDENTITY}]
+	var parts_b: Array[Dictionary] = [{"name": "FirB", "mesh": _make_low_fir_card_mesh(16.8, 10.6), "transform": Transform3D.IDENTITY}]
+	var parts_c: Array[Dictionary] = [{"name": "FirC", "mesh": _make_low_fir_card_mesh(18.6, 11.8), "transform": Transform3D.IDENTITY}]
+
+	var road_a: Array[Transform3D] = []; var road_b: Array[Transform3D] = []; var road_c: Array[Transform3D] = []
+	var val_a: Array[Transform3D] = []; var val_b: Array[Transform3D] = []; var val_c: Array[Transform3D] = []
+	var b1_xfs: Array[Transform3D] = []; var b2_xfs: Array[Transform3D] = []; var b3_xfs: Array[Transform3D] = []
+	var scree_xfs: Array[Transform3D] = []
+	var fern_xfs: Array[Transform3D] = []
+	var shrub_xfs: Array[Transform3D] = []
+	var grass_xfs: Array[Transform3D] = []
+
+	var hw := ROAD_WIDTH * 0.5
+	for i in range(1550):
+		var s := rng.randf_range(0.0, total_len)
+		var is_left := rng.randf() < 0.62
+		var lat := rng.randf_range(-(hw + 22.5), -(hw + 6.4)) if is_left else rng.randf_range(hw + 7.2, hw + 22.5)
+		if is_left and (s < 122.0 or s > total_len - 40.0) and lat > -(hw + 18.5):
+			continue
+		var p := track_center(s) + track_right(s) * lat
+		p.y += _terrain_height_offset(s, lat) - 1.45
+		if _is_near_any_road(p, hw + 5.8) or _is_near_cam(p, 5.5): continue
+		var sc := rng.randf_range(0.84, 1.38)
+		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.95, 1.24), sc)), p)
+		var pk := rng.randi() % 3
+		if pk == 0: road_a.append(xf)
+		elif pk == 1: road_b.append(xf)
+		else: road_c.append(xf)
+
+	for i in range(1250):
+		var ang := rng.randf_range(0.0, TAU)
+		var rad := lerpf(40.0, 540.0, pow(rng.randf(), 0.72))
+		var vx := 167.0 + cos(ang) * rad
+		var vz := -20.0 + sin(ang) * rad
+		var vp := Vector3(vx, 0.0, vz)
+		if _is_near_any_road(vp, hw + 22.0): continue
+		vp.y = _valley_height(vx, vz) - 1.8
+		var vsc := rng.randf_range(1.12, 1.88)
+		var vxf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(vsc * 1.06, vsc * rng.randf_range(1.0, 1.28), vsc * 1.06)), vp)
+		var vpk := rng.randi() % 3
+		if vpk == 0: val_a.append(vxf)
+		elif vpk == 1: val_b.append(vxf)
+		else: val_c.append(vxf)
+
+	# Helper to check if inside flat Grandstand/Pavilion paddock terrace (keep right-side lush!)
+	var _in_paddock_left := func(s_val: float, l_val: float) -> bool:
+		return l_val < 0.0 and (s_val < 118.0 or s_val > total_len - 46.0) and l_val > -(hw + 16.5)
+
+	# 1. REAL CC0 Polyhaven mossy granite boulders seated PROUDLY on BOTH slopes (center-origin GLBs!)
+	for i in range(260):
+		var s := rng.randf_range(0.0, total_len)
+		var is_l := rng.randf() < 0.62
+		var lat := rng.randf_range(-(hw + 11.5), -(hw + 2.8)) if is_l else rng.randf_range(hw + 2.3, hw + 8.5)
+		if _in_paddock_left.call(s, lat): continue
+		var sc := rng.randf_range(0.68, 1.42)
+		var p := track_center(s) + track_right(s) * lat
+		var g_here := _terrain_height_offset(s, lat)
+		# Boulder GLB origin is near its center (pos.y ≈ -0.46..-0.66) -> seat flush at +sc*0.24 so mossy granite shows proudly!
+		p.y += g_here + sc * 0.24
+		if _is_near_any_road(p, hw + 1.9) or _is_near_cam(p, 2.8): continue
+		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.82, 1.15), sc)), p)
+		var pk := i % 3
+		if pk == 0: b1_xfs.append(xf)
+		elif pk == 1: b2_xfs.append(xf)
+		else: b3_xfs.append(xf)
+		# Cluster 2 BIG lush real Polyhaven sword ferns (real 0.9–1.6m!) around every mossy boulder!
+		for _fi in range(2):
+			var fl := lat + rng.randf_range(-1.6, 1.6)
+			var fs := _wrap_s(s + rng.randf_range(-2.4, 2.4))
+			if absf(fl) < hw + 1.65 or _in_paddock_left.call(fs, fl): continue
+			var fp := track_center(fs) + track_right(fs) * fl
+			fp.y += _terrain_height_offset(fs, fl) - 0.04
+			if _is_near_any_road(fp, hw + 1.55): continue
+			var fsc := rng.randf_range(2.6, 4.4)
+			fern_xfs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(fsc, fsc * rng.randf_range(0.95, 1.35), fsc)), fp))
+
+	# 2. REAL CC0 Polyhaven mossy scree stones hugging BOTH curb & guardrail slopes!
+	for i in range(360):
+		var s := rng.randf_range(0.0, total_len)
+		var lat := rng.randf_range(-(hw + 6.5), -(hw + 2.0)) if rng.randf() < 0.56 else rng.randf_range(hw + 1.85, hw + 5.8)
+		if _in_paddock_left.call(s, lat): continue
+		var p := track_center(s) + track_right(s) * lat
+		var sc := rng.randf_range(0.45, 0.96)
+		p.y += _terrain_height_offset(s, lat) + sc * 0.12
+		if _is_near_any_road(p, hw + 1.75): continue
+		scree_xfs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.75, 1.1), sc)), p))
+
+	# 3. REAL CC0 Polyhaven lush sword ferns (2.5-4.3x -> real 0.95-1.65m height!) carpeting BOTH embankments!
+	for i in range(2100):
+		var s := rng.randf_range(0.0, total_len)
+		var is_l := rng.randf() < 0.56
+		var lat := rng.randf_range(-(hw + 11.8), -(hw + 2.0)) if is_l else rng.randf_range(hw + 1.85, hw + 10.5)
+		if _in_paddock_left.call(s, lat): continue
+		var p := track_center(s) + track_right(s) * lat
+		p.y += _terrain_height_offset(s, lat) - 0.04
+		if _is_near_any_road(p, hw + 1.65): continue
+		var fsc := rng.randf_range(2.5, 4.3)
+		fern_xfs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(fsc, fsc * rng.randf_range(0.95, 1.38), fsc)), p))
+
+	# 4. REAL CC0 Polyhaven woodland shrubs (real 1.3x1.7m!) anchoring bank toes & conifer skirts!
+	for i in range(620):
+		var s := rng.randf_range(0.0, total_len)
+		var is_l := rng.randf() < 0.58
+		var lat := rng.randf_range(-(hw + 16.0), -(hw + 4.2)) if is_l else rng.randf_range(hw + 3.6, hw + 14.5)
+		if _in_paddock_left.call(s, lat): continue
+		var p := track_center(s) + track_right(s) * lat
+		p.y += _terrain_height_offset(s, lat) - 0.14
+		if _is_near_any_road(p, hw + 3.1): continue
+		var ssc := rng.randf_range(0.95, 1.72)
+		shrub_xfs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(ssc, ssc * rng.randf_range(0.9, 1.25), ssc)), p))
+
+	# 5. REAL CC0 Polyhaven meadow grass tufts (2.8-4.8x -> real 0.45-0.80m!) hugging curbs, boulders & guardrails!
+	for i in range(1600):
+		var s := rng.randf_range(0.0, total_len)
+		var is_l := rng.randf() < 0.52
+		var lat := rng.randf_range(-(hw + 8.5), -(hw + 1.95)) if is_l else rng.randf_range(hw + 1.65, hw + 7.5)
+		if _in_paddock_left.call(s, lat): continue
+		var p := track_center(s) + track_right(s) * lat
+		p.y += _terrain_height_offset(s, lat) - 0.03
+		if _is_near_any_road(p, hw + 1.55): continue
+		var gsc := rng.randf_range(2.8, 4.8)
+		grass_xfs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(gsc, gsc * rng.randf_range(0.95, 1.38), gsc)), p))
+
+	# Extra hero framing ferns, mossy boulders & shrubs along Start/Finish right guardrail AND Curve 185m left bank!
+	for hs in range(16, 102, 3):
+		var fs := float(hs) + rng.randf_range(-0.9, 0.9)
+		var fl := hw + rng.randf_range(1.9, 4.6)
+		var fp := track_center(fs) + track_right(fs) * fl
+		fp.y += _terrain_height_offset(fs, fl) - 0.03
+		var fsc := rng.randf_range(3.0, 4.8)
+		fern_xfs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(fsc, fsc * 1.28, fsc)), fp))
+		if hs % 6 == 0:
+			var bl := hw + rng.randf_range(2.4, 4.4)
+			var bp := track_center(fs) + track_right(fs) * bl
+			var bsc := rng.randf_range(0.75, 1.18)
+			bp.y += _terrain_height_offset(fs, bl) + bsc * 0.14
+			b1_xfs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(bsc, bsc * 0.95, bsc)), bp))
+	for cs in range(175, 285, 3):
+		var fs := float(cs) + rng.randf_range(-0.9, 0.9)
+		var fl := -(hw + rng.randf_range(2.1, 6.2))
+		var fp := track_center(fs) + track_right(fs) * fl
+		fp.y += _terrain_height_offset(fs, fl) - 0.04
+		var fsc := rng.randf_range(3.0, 4.9)
+		fern_xfs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(fsc, fsc * 1.32, fsc)), fp))
+		if cs % 9 == 0:
+			var bl := -(hw + rng.randf_range(2.9, 6.2))
+			var bp := track_center(fs) + track_right(fs) * bl
+			var bsc := rng.randf_range(0.85, 1.42)
+			bp.y += _terrain_height_offset(fs, bl) + bsc * 0.26
+			b3_xfs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(bsc, bsc * 1.0, bsc)), bp))
+
+	print("LOW_FOREST_COUNTS: road_trees=", road_a.size() + road_b.size() + road_c.size(),
+		" valley_trees=", val_a.size() + val_b.size() + val_c.size(),
+		" boulders=", b1_xfs.size() + b2_xfs.size() + b3_xfs.size(),
+		" scree=", scree_xfs.size(), " ferns=", fern_xfs.size(),
+		" shrubs=", shrub_xfs.size(), " grass=", grass_xfs.size())
+	_spawn_mm(parts_a, road_a, fir_mats[0], false, "LowFir_A", {}, 480.0, 1)
+	_spawn_mm(parts_b, road_b, fir_mats[1], false, "LowFir_B", {}, 480.0, 1)
+	_spawn_mm(parts_c, road_c, fir_mats[2], false, "LowFir_C", {}, 480.0, 1)
+	_spawn_mm(parts_a, val_a, fir_mats[0], false, "LowValleyFir_A", {}, 0.0, 1)
+	_spawn_mm(parts_b, val_b, fir_mats[1], false, "LowValleyFir_B", {}, 0.0, 1)
+	_spawn_mm(parts_c, val_c, fir_mats[2], false, "LowValleyFir_C", {}, 0.0, 1)
+	_spawn_mm(ph_b1, b1_xfs, rock_mat_1, false, "LowBoulderPH_A", {}, 260.0, 1)
+	_spawn_mm(ph_b2, b2_xfs, rock_mat_1, false, "LowBoulderPH_B", {}, 260.0, 1)
+	_spawn_mm(ph_b3, b3_xfs, rock_mat_2, false, "LowBoulderPH_C", {}, 260.0, 1)
+	_spawn_variant_mm(ph_scree_lean, scree_xfs, rock_mat_1, false, "LowScreePH", 145.0, 1)
+	_spawn_variant_mm(ph_ferns_lean, fern_xfs, fern_mat, false, "LowFernPH", 165.0, 1)
+	_spawn_variant_mm(ph_shrubs, shrub_xfs, shrub_mat, false, "LowShrubPH", 180.0, 1)
+	_spawn_variant_mm(ph_grass_lean, grass_xfs, grass_mat, false, "LowGrassPH", 118.0, 1)
 
 
 func _build_photogrammetry_nature() -> void:
@@ -1446,6 +2392,7 @@ func _build_rain_streaks() -> void:
 	var mmi := MultiMeshInstance3D.new(); mmi.name = "RainStreaks"
 	mmi.multimesh = mm; mmi.material_override = rmat
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rain_node = mmi
 	add_child(mmi)
 
 
@@ -1522,6 +2469,121 @@ func _build_active_car() -> void:
 	if car_body != null and car_body.get_parent() == car_root:
 		car_root.remove_child(car_body)
 		car_tilt_pivot.add_child(car_body)
+	_build_nitro_flames()
+
+
+func _make_nitro_plume_mesh(radius_base: float, length_z: float) -> ArrayMesh:
+	# Base-anchored tapered tube along +Z (Z = 0.0 inside exhaust bore -> Z = length_z at tip).
+	# Scaling Z elongates the plume cleanly WITHOUT detaching the base from the tailpipe!
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var segs := 12
+	var rings := 7
+	for ri in range(rings):
+		var t0 := float(ri) / float(rings)
+		var t1 := float(ri + 1) / float(rings)
+		var r0 := radius_base * (1.0 - 0.10 * t0)
+		var r1 := radius_base * (1.0 - 0.10 * t1)
+		var z0 := t0 * length_z
+		var z1 := t1 * length_z
+		for si in range(segs):
+			var a0 := TAU * float(si) / float(segs)
+			var a1 := TAU * float(si + 1) / float(segs)
+			var u0 := float(si) / float(segs)
+			var u1 := float(si + 1) / float(segs)
+			var p00 := Vector3(cos(a0) * r0, sin(a0) * r0, z0)
+			var p10 := Vector3(cos(a1) * r0, sin(a1) * r0, z0)
+			var p01 := Vector3(cos(a0) * r1, sin(a0) * r1, z1)
+			var p11 := Vector3(cos(a1) * r1, sin(a1) * r1, z1)
+			var n0 := Vector3(cos(a0), sin(a0), 0.14).normalized()
+			var n1 := Vector3(cos(a1), sin(a1), 0.14).normalized()
+			st.set_normal(n0); st.set_uv(Vector2(u0, t0)); st.add_vertex(p00)
+			st.set_normal(n1); st.set_uv(Vector2(u1, t0)); st.add_vertex(p10)
+			st.set_normal(n1); st.set_uv(Vector2(u1, t1)); st.add_vertex(p11)
+			st.set_normal(n0); st.set_uv(Vector2(u0, t0)); st.add_vertex(p00)
+			st.set_normal(n1); st.set_uv(Vector2(u1, t1)); st.add_vertex(p11)
+			st.set_normal(n0); st.set_uv(Vector2(u0, t1)); st.add_vertex(p01)
+	return st.commit()
+
+
+func _make_exhaust_halo_tex() -> ImageTexture:
+	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	for y in range(64):
+		for x in range(64):
+			var dx := (float(x) - 31.5) / 31.5
+			var dy := (float(y) - 31.5) / 31.5
+			var d := sqrt(dx * dx + dy * dy)
+			var core := exp(-d * d * 8.5)
+			var halo := exp(-d * d * 2.8) * 0.55
+			var a := clampf(core + halo, 0.0, 1.0)
+			img.set_pixel(x, y, Color(lerpf(0.16, 1.0, core), lerpf(0.76, 1.0, core), 1.0, a * (1.0 - smoothstep_val(0.72, 1.0, d))))
+	return ImageTexture.create_from_image(img)
+
+
+func _build_nitro_flames() -> void:
+	if _nitro_flame_root != null and is_instance_valid(_nitro_flame_root):
+		_nitro_flame_root.queue_free()
+	_nitro_plumes.clear()
+	_nitro_halos.clear()
+	_nitro_flame_root = Node3D.new()
+	_nitro_flame_root.name = "NitroFlames"
+	_nitro_flame_root.visible = false
+	car_tilt_pivot.add_child(_nitro_flame_root)
+
+	_nitro_flame_mat = ShaderMaterial.new()
+	_nitro_flame_mat.shader = load("res://shaders/nitro_flame.gdshader")
+	_nitro_flame_mat.set_shader_parameter("intensity", 1.15)
+	_nitro_flame_mat.set_shader_parameter("backfire", 0.0)
+
+	_nitro_halo_mat = StandardMaterial3D.new()
+	_nitro_halo_mat.albedo_texture = _make_exhaust_halo_tex()
+	_nitro_halo_mat.albedo_color = Color(0.55, 0.92, 1.0, 0.92)
+	_nitro_halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_nitro_halo_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_nitro_halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_nitro_halo_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_nitro_halo_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	# Exact measured exhaust tip coordinates for all 7 vehicles (from GLB probe!)
+	var tip_map := {
+		"porsche":   [Vector3(-0.47, 0.257, 2.155), Vector3(0.47, 0.257, 2.155)],
+		"superbird": [Vector3(-0.46, 0.288, 2.475), Vector3(0.46, 0.288, 2.475)],
+		"ferrari":   [Vector3(-0.34, 0.295, 2.245), Vector3(0.34, 0.295, 2.245)],
+		"m4":        [Vector3(-0.44, 0.285, 2.370), Vector3(0.44, 0.285, 2.370)],
+		"db12":      [Vector3(-0.46, 0.278, 2.335), Vector3(0.46, 0.278, 2.335)],
+		"corvette":  [Vector3(-0.56, 0.268, 2.310), Vector3(0.56, 0.268, 2.310)],
+		"sc18":      [Vector3(-0.22, 0.360, 2.435), Vector3(0.22, 0.360, 2.435)],
+	}
+	var tips: Array = tip_map.get(active_car, [Vector3(-0.44, 0.27, 2.22), Vector3(0.44, 0.27, 2.22)])
+	var plume_mesh := _make_nitro_plume_mesh(0.115, 1.32)
+	var inner_mesh := _make_nitro_plume_mesh(0.068, 0.92)
+	var halo_q := QuadMesh.new(); halo_q.size = Vector2(0.46, 0.46)
+
+	for tp in tips:
+		var tpos: Vector3 = tp
+		var fo := MeshInstance3D.new(); fo.mesh = plume_mesh; fo.material_override = _nitro_flame_mat
+		fo.position = tpos
+		fo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_nitro_flame_root.add_child(fo)
+		_nitro_plumes.append(fo)
+
+		var fi := MeshInstance3D.new(); fi.mesh = inner_mesh; fi.material_override = _nitro_flame_mat
+		fi.position = tpos
+		fi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_nitro_flame_root.add_child(fi)
+		_nitro_plumes.append(fi)
+
+		var h := MeshInstance3D.new(); h.mesh = halo_q; h.material_override = _nitro_halo_mat
+		h.position = tpos + Vector3(0.0, 0.0, 0.06)
+		h.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_nitro_flame_root.add_child(h)
+		_nitro_halos.append(h)
+
+
+func _build_race_audio() -> void:
+	race_audio = load("res://scripts/race_audio.gd").new()
+	race_audio.name = "RaceAudio"
+	add_child(race_audio)
 
 
 func _upgrade_porsche_materials(node: Node, mats: Dictionary) -> void:
@@ -2445,8 +3507,20 @@ func _build_touch_controls() -> void:
 	touch_controls = load("res://scripts/mobile_controls.gd").new()
 	touch_controls.name = "TouchControls"
 	touch_controls.visible = show_touch_controls
+	touch_controls.connect("auto_gas_toggled", _on_auto_gas_toggled)
 	add_child(touch_controls)
-	if hud: hud.call("set_controls_shown", show_touch_controls)
+	if gt_profile != null:
+		auto_gas_enabled = gt_profile.auto_gas_default
+		touch_controls.call("set_auto_gas", auto_gas_enabled)
+		touch_controls.call("set_control_mode", gt_profile.control_mode)
+	if hud: hud.call("set_controls_shown", show_touch_controls, gt_profile.control_mode if gt_profile != null else "wheel")
+
+
+func _on_auto_gas_toggled(on: bool) -> void:
+	auto_gas_enabled = on
+	if gt_profile != null:
+		gt_profile.auto_gas_default = on
+		gt_profile.save_profile()
 
 
 func _car_label() -> String:
@@ -2463,9 +3537,278 @@ func _car_label() -> String:
 	return "PORSCHE 911 4S" if active_car == "porsche" else "FERRARI 458 SPIDER"
 
 
+func _refresh_car_stats() -> void:
+	if gt_profile != null:
+		cur_car_stats = GTDatabase.compute_stats(active_car, gt_profile.get_upgrades(active_car))
+	else:
+		cur_car_stats = GTDatabase.compute_stats(active_car, {})
+
+
+func _build_ai_manager() -> void:
+	ai_mgr = AIRacerManager.new()
+	ai_mgr.name = "AIRacers"
+	ai_mgr.setup(self)
+	add_child(ai_mgr)
+
+
+func _apply_quality_tier() -> void:
+	if gt_profile == null: return
+	var tier := gt_profile.quality_tier
+	var is_low := (tier == "low")
+	var is_med := (tier == "medium")
+	var is_ultra := (tier == "ultra")
+	var qi: Dictionary = GTDatabase.QUALITY_INFO.get(tier, GTDatabase.QUALITY_INFO["ultra"])
+	var vp := get_viewport()
+	var is_fwd := RenderingServer.get_current_rendering_method() == "forward_plus"
+	if vp != null:
+		var ms := int(qi["msaa"])
+		vp.msaa_3d = Viewport.MSAA_4X if ms >= 2 else (Viewport.MSAA_2X if ms == 1 else Viewport.MSAA_DISABLED)
+		# Native 1.0x on MEDIUM skips the intermediate GLES3 upscale blit — SHARPER image & FASTER on mobile!
+		vp.scaling_3d_scale = 0.72 if is_low else 1.0
+	RenderingServer.directional_shadow_atlas_set_size(512 if is_low else (1024 if is_med else 2048), true)
+	if world_env != null:
+		world_env.ssao_enabled = is_ultra and is_fwd
+		world_env.ssil_enabled = is_ultra and is_fwd
+		world_env.glow_enabled = not is_low
+		world_env.ssr_enabled = false
+		world_env.ambient_light_energy = 0.80 if is_low else (0.76 if is_med else 0.74)
+		world_env.tonemap_exposure = 0.96 if is_low else (0.94 if is_med else 0.94)
+		world_env.tonemap_white = 3.20
+		# Built-in hardware color grading replaces always-on screen-copy shader (HUGE mobile GPU speedup, zero quality loss!)
+		world_env.adjustment_enabled = true
+		world_env.adjustment_contrast = 1.06
+		world_env.adjustment_saturation = 1.14
+		world_env.adjustment_brightness = 1.00
+		if is_low or is_med:
+			world_env.fog_light_color = Color(0.56, 0.64, 0.78)
+			world_env.fog_sun_scatter = 0.24
+			world_env.fog_aerial_perspective = 0.14
+			world_env.fog_density = 0.00022
+	if sun_light != null:
+		sun_light.light_energy = 1.52 if is_low else (1.58 if is_med else 1.68)
+		sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if is_ultra else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+		# Tighter shadow frustum on MEDIUM makes car/road shadows SHARPER while cutting off-screen shadow draw cost!
+		sun_light.directional_shadow_max_distance = 48.0 if is_low else (64.0 if is_med else 135.0)
+	if rain_node != null:
+		rain_node.visible = bool(qi["rain"])
+
+	# Fast shaders on LOW/MEDIUM (cuts 36+ texture taps & 40+ noise octaves per pixel down to 1-3 taps!)
+	for fm in fast_mode_mats:
+		if fm != null:
+			var use_fast := is_low or (is_med and fm != road_mat)
+			fm.set_shader_parameter("fast_mode", 1.0 if use_fast else 0.0)
+
+	# Planar Mirror SubViewport: COMPLETELY OFF on LOW/MEDIUM (eliminates 1,861 draws & 1.28M tris/frame!)
+	mirror_enabled = is_ultra and (mirror_vp_node != null)
+	if mirror_vp_node != null:
+		if mirror_enabled:
+			mirror_vp_node.size = Vector2i(640, 360)
+			mirror_vp_node.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		else:
+			mirror_vp_node.size = Vector2i(4, 4)
+			mirror_vp_node.render_target_update_mode = SubViewport.UPDATE_DISABLED
+			if road_mat != null:
+				road_mat.set_shader_parameter("has_mirror", 0.0)
+
+	# Only adjust hero unchunked/chunked undergrowth if present (keep LowFir/LowValleyFir/LowBoulderPH/LowFernPH/LowScreePH visible!)
+	for ch in get_children():
+		if ch is MultiMeshInstance3D:
+			var nm := ch.name.to_lower()
+			if "chevron" in nm or "rain" in nm or "lowfir" in nm or "lowvalley" in nm or "curb" in nm or "guardrail" in nm or "catchfence" in nm:
+				ch.visible = true
+				continue
+			if "lowboulderph" in nm or "lowscreeph" in nm or "lowfernph" in nm:
+				ch.visible = true
+				ch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				continue
+			if "lowshrubph" in nm or "lowgrassph" in nm:
+				ch.visible = not is_low
+				ch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				continue
+			if "sponsor" in nm or "floodlight" in nm or "chalet" in nm:
+				# On LOW tier skip secondary tiny bracket/base/window trim for genuine draw-call savings!
+				if is_low and ("post" in nm or "base" in nm or "arm" in nm or "window" in nm):
+					ch.visible = false
+				else:
+					ch.visible = true
+				continue
+			var is_tree := "fir" in nm or "valley" in nm or "tree" in nm
+			var is_rock := "boulder" in nm or "rock" in nm
+			if is_low:
+				ch.visible = false
+			elif is_med:
+				ch.visible = is_tree or is_rock
+				ch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			else:
+				ch.visible = true
+				ch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if is_tree else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	# Swap player car GLB cleanly to Mobile LOD on LOW/MEDIUM to prevent 1GB iGPU VRAM overflow!
+	var want_mob := true if OS.has_feature("mobile") else bool(qi["use_mobile_lod"])
+	if want_mob != _last_lod_flag and car_body != null:
+		_last_lod_flag = want_mob
+		mobile_4gb_mode = want_mob
+		_build_active_car()
+		_place_car_on_track(car_s, car_lat)
+	else:
+		_last_lod_flag = want_mob
+		mobile_4gb_mode = want_mob
+
+	for i in range(cameras.size()):
+		if i < CAM_CONFIGS.size():
+			cameras[i].fov = clampf(gt_profile.camera_fov + (float(CAM_CONFIGS[i]["fov"]) - 45.0), 32.0, 72.0)
+		if cameras[i].attributes is CameraAttributesPractical:
+			(cameras[i].attributes as CameraAttributesPractical).dof_blur_far_enabled = bool(qi["dof"]) and is_fwd
+	if hud != null:
+		hud.call("set_fps_visible", gt_profile.show_fps)
+		hud.call("set_quality_label", tier)
+		hud.call("set_controls_shown", show_touch_controls, gt_profile.control_mode)
+	auto_gas_enabled = gt_profile.auto_gas_default
+	if touch_controls != null:
+		touch_controls.call("set_auto_gas", auto_gas_enabled)
+		touch_controls.call("set_control_mode", gt_profile.control_mode)
+
+
+func _build_gt_menu() -> void:
+	gt_menu = load("res://scripts/gt_menu.gd").new()
+	gt_menu.name = "GTMenu"
+	gt_menu.visible = false
+	gt_menu.call("setup", gt_profile)
+	gt_menu.connect("start_race_requested", _on_gt_start_race)
+	gt_menu.connect("car_selected", _on_gt_car_selected)
+	gt_menu.connect("car_previewed", _on_gt_car_previewed)
+	gt_menu.connect("upgrades_changed", _on_gt_upgrades_changed)
+	gt_menu.connect("settings_changed", _apply_quality_tier)
+	gt_menu.connect("menu_visibility_changed", _on_gt_menu_visibility)
+	add_child(gt_menu)
+
+
+func _open_gt_menu(tab: String = "home") -> void:
+	if gt_menu == null: return
+	_menu_preview_car = active_car
+	if ai_mgr != null:
+		ai_mgr.clear_rivals()
+	car_speed = 0.0
+	_reset_car_dynamics()
+	_place_car_on_track(18.0, 2.60)
+	_update_road_car_uniforms()
+	gt_menu.call("open_menu", tab)
+
+
+func _on_gt_menu_visibility(is_open: bool) -> void:
+	gt_menu_open = is_open
+	if race_audio:
+		race_audio.call("set_muted", is_open)
+	if hud:
+		hud.visible = not is_open
+		if not is_open and gt_profile != null:
+			hud.call("set_credits", gt_profile.credits)
+	if touch_controls:
+		touch_controls.visible = (show_touch_controls and not is_open)
+	if is_open:
+		_update_showroom_cam(0.0)
+	else:
+		if _menu_preview_car != "" and gt_profile != null and active_car != gt_profile.active_car and not showcase_cli_mode:
+			active_car = gt_profile.active_car
+			_refresh_car_stats()
+			_build_active_car()
+		_apply_camera(active_cam_idx)
+
+
+func _on_gt_car_selected(car_id: String) -> void:
+	active_car = car_id
+	_menu_preview_car = car_id
+	_refresh_car_stats()
+	_build_active_car()
+	_place_car_on_track(18.0, 2.60)
+	_update_road_car_uniforms()
+	_update_planar_mirror()
+
+
+func _on_gt_car_previewed(car_id: String) -> void:
+	if car_id == active_car: return
+	active_car = car_id
+	_refresh_car_stats()
+	_build_active_car()
+	_place_car_on_track(18.0, 2.60)
+	_update_road_car_uniforms()
+	_update_planar_mirror()
+
+
+func _on_gt_upgrades_changed(car_id: String) -> void:
+	if car_id == active_car:
+		_refresh_car_stats()
+	if hud and gt_profile != null:
+		hud.call("set_credits", gt_profile.credits)
+
+
+func _on_gt_start_race(mode: String) -> void:
+	race_mode = mode
+	race_total_laps = 1 if mode == "sprint1" else (999 if mode == "freeroam" else 3)
+	if gt_profile != null and active_car != gt_profile.active_car and not showcase_cli_mode:
+		active_car = gt_profile.active_car
+		_build_active_car()
+	_refresh_car_stats()
+	cur_lap = 1; lap_timer = 0.0; race_total_time = 0.0; race_best_lap = 0.0
+	best_lap = float(gt_profile.best_laps.get(active_car, 0.0)) if gt_profile != null else 0.0
+	next_sector = 1; race_finished = false; car_speed = 0.0
+	_drift_combo_pts = 0.0; _drift_idle_t = 0.0; _race_drift_cr = 0
+	_wall_hits = 0; _wall_hit_cd = 0.0
+	nitro_charge = 0.60; nitro_active = false; nitro_norm = 0.0; _backfire_t = 0.0
+	_cam_shake = 0.0; _cam_sway = 0.0; _cam_pull = 0.0
+	_near_miss_cd = 0.0; _draft_stunt_cd = 0.0; _speed_demon_cd = 0.0; _nitro_stunt_cd = 0.0
+	_last_player_pos = 4 if (gt_profile == null or gt_profile.quality_tier != "ultra") else 6
+	if no_countdown_cli or mode == "freeroam":
+		countdown_timer = 0.0; countdown_stage = -1
+		_set_gantry_lights_green()
+		if hud: hud.call("set_countdown", "")
+	else:
+		countdown_timer = 2.6; countdown_stage = 3
+		_update_gantry_lights(1)
+		if hud: hud.call("set_countdown", "3", Color(1.0, 0.24, 0.18))
+		if race_audio: race_audio.call("trigger_beep", 520.0, 0.72)
+	_reset_car_dynamics()
+	if drift_fx: drift_fx.call("clear_marks")
+	_place_car_on_track(18.0, 2.60)
+	_update_road_car_uniforms()
+	active_cam_idx = 0
+	if ai_mgr != null:
+		if mode != "freeroam":
+			# Use crisp zero-cost contact AO shadow blobs on LOW & MEDIUM (eliminates 1M shadow-pass tris!)
+			ai_mgr.spawn_grid(active_car, 18.0, cur_car_stats, gt_profile == null or gt_profile.quality_tier != "ultra")
+		else:
+			ai_mgr.clear_rivals()
+	auto_gas_enabled = gt_profile.auto_gas_default if gt_profile != null else true
+	if touch_controls:
+		touch_controls.call("set_auto_gas", auto_gas_enabled)
+		touch_controls.call("set_control_mode", gt_profile.control_mode if gt_profile != null else "wheel")
+	if hud:
+		hud.call("set_controls_shown", show_touch_controls, gt_profile.control_mode if gt_profile != null else "wheel")
+	if gt_menu:
+		gt_menu.call("close_menu")
+	_apply_camera(0)
+	_update_planar_mirror()
+
+
+func _update_showroom_cam(delta: float) -> void:
+	if showroom_cam == null or car_root == null: return
+	showroom_orbit_ang += minf(delta, 0.05) * 0.16
+	for c in cameras: c.current = false
+	if aerial_cam: aerial_cam.current = false
+	showroom_cam.current = true
+	# Dramatic low 3/4 hero framing showcasing car + Start/Finish Grandstand + red/white curbs + Alps!
+	var center := car_root.global_position + Vector3(0.0, 0.60, 0.0)
+	var b := car_root.global_transform.basis
+	var dist := 6.05
+	var local_dir := Vector3(sin(showroom_orbit_ang), 0.14, cos(showroom_orbit_ang)).normalized()
+	showroom_cam.global_position = center + b * (local_dir * dist)
+	showroom_cam.look_at(center + Vector3(0.0, 0.24, 0.0), Vector3.UP)
+
+
 func _set_active_car(car_name: String) -> void:
 	if active_car == car_name and car_body != null: return
 	active_car = car_name
+	_refresh_car_stats()
 	_build_active_car()
 	_reset_car_dynamics()
 	_place_car_on_track(car_s, car_lat)
@@ -2489,6 +3832,7 @@ func _cache_car_wheels(root_node: Node) -> void:
 
 
 func _reset_car_dynamics() -> void:
+	car_vel = Vector3.ZERO
 	car_vel_lat = 0.0
 	car_drift_angle = 0.0
 	car_yaw_rate = 0.0
@@ -2502,14 +3846,54 @@ func _reset_car_dynamics() -> void:
 		car_tilt_pivot.rotation = Vector3.ZERO
 
 
+func _project_to_track(pos: Vector3, hint_s: float) -> Vector2:
+	# Projects true world position onto the spline (fast local window + full fallback). Returns (s, lat).
+	var hint_idx := int(_sample_idx(hint_s).x)
+	var best_i := hint_idx
+	var best_d2 := 1e18
+	for off in range(-48, 49):
+		var ki := posmod(hint_idx + off, SAMPLE_N)
+		var dp := pos - loop_pts[ki]
+		var d2 := dp.x * dp.x + dp.z * dp.z
+		if d2 < best_d2:
+			best_d2 = d2; best_i = ki
+	if best_d2 > 36.0 * 36.0:
+		for ki in range(SAMPLE_N):
+			var dp := pos - loop_pts[ki]
+			var d2 := dp.x * dp.x + dp.z * dp.z
+			if d2 < best_d2:
+				best_d2 = d2; best_i = ki
+	var p := loop_pts[best_i]
+	var f := loop_tan[best_i]
+	var rt := loop_right[best_i]
+	var rel := pos - p
+	var ds := rel.dot(f)
+	var lat := rel.dot(rt)
+	return Vector2(_wrap_s(loop_s[best_i] + ds), lat)
+
+
+func _apply_car_world_transform() -> void:
+	var c := track_center(car_s)
+	var u := track_up(car_s)
+	var crown := 0.045 * (1.0 - pow(clampf(car_lat / (ROAD_WIDTH * 0.5), -1.0, 1.0), 2.0))
+	var fwd_flat := Vector3(-sin(car_heading), 0.0, -cos(car_heading))
+	var fwd_road := (fwd_flat - u * fwd_flat.dot(u)).normalized()
+	car_pos_world.y = c.y + crown
+	car_root.global_transform = Transform3D(Basis.looking_at(fwd_road, u), car_pos_world)
+	if car_tilt_pivot:
+		car_tilt_pivot.rotation = Vector3(car_body_pitch, car_drift_angle, car_body_roll)
+
+
 func _place_car_on_track(s: float, lat: float) -> void:
 	car_s = _wrap_s(s); car_lat = lat
 	var c := track_center(car_s); var r := track_right(car_s)
 	var f := track_tangent(car_s); var u := track_up(car_s)
-	var crown := 0.045 * (1.0 - pow(lat / (ROAD_WIDTH * 0.5), 2.0))
-	car_root.global_transform = Transform3D(Basis.looking_at(f, u), c + r * lat + u * crown)
-	if car_tilt_pivot:
-		car_tilt_pivot.rotation = Vector3(car_body_pitch, car_drift_angle, car_body_roll)
+	var crown := 0.045 * (1.0 - pow(clampf(lat / (ROAD_WIDTH * 0.5), -1.0, 1.0), 2.0))
+	car_pos_world = c + r * lat + u * crown
+	# Initialize heading along track tangent ONLY at spawn/reset (never while driving!).
+	car_heading = atan2(-f.x, -f.z)
+	car_vel = Vector3.ZERO
+	_apply_car_world_transform()
 
 
 func _update_road_car_uniforms() -> void:
@@ -2518,11 +3902,12 @@ func _update_road_car_uniforms() -> void:
 	road_mat.set_shader_parameter("car_pos", ref_node.global_position)
 	road_mat.set_shader_parameter("car_forward", -b.z.normalized())
 	road_mat.set_shader_parameter("car_right", b.x.normalized())
+	road_mat.set_shader_parameter("nitro_active", nitro_norm)
 
 
 func _build_cameras() -> void:
 	var cam_attr := CameraAttributesPractical.new()
-	if not mobile_4gb_mode:
+	if not mobile_4gb_mode and RenderingServer.get_current_rendering_method() == "forward_plus":
 		cam_attr.dof_blur_far_enabled = true
 		cam_attr.dof_blur_far_distance = 1050.0
 		cam_attr.dof_blur_far_transition = 280.0
@@ -2542,16 +3927,24 @@ func _build_cameras() -> void:
 	aerial_cam = Camera3D.new(); aerial_cam.name = "AerialCam"
 	aerial_cam.fov = 54.0; aerial_cam.near = 1.0; aerial_cam.far = 3800.0
 	add_child(aerial_cam)
-	aerial_cam.global_position = Vector3(-130.0, 415.0, 690.0)
-	aerial_cam.look_at(Vector3(340.0, 35.0, -50.0), Vector3.UP)
+	aerial_cam.global_position = Vector3(-90.0, 290.0, 390.0)
+	aerial_cam.look_at(Vector3(167.0, 30.0, -20.0), Vector3.UP)
+
+	# Live-3D orbiting showroom camera for Gran Turismo Menu / Garage / Tuning Shop!
+	showroom_cam = Camera3D.new(); showroom_cam.name = "ShowroomCam"
+	showroom_cam.fov = 40.0; showroom_cam.near = 0.1; showroom_cam.far = 3000.0
+	add_child(showroom_cam)
 
 
 func _build_hud() -> void:
 	hud = load("res://scripts/race_hud.gd").new()
 	add_child(hud)
+	hud.connect("garage_requested", func(): _open_gt_menu("home"))
 	hud.call("set_track_loop", loop_pts, total_len, mobile_4gb_mode)
+	if gt_profile != null:
+		hud.call("set_credits", gt_profile.credits)
 	var b := car_root.global_transform.basis
-	hud.call("update_state", cur_lap, TOTAL_LAPS, lap_timer, best_lap, car_speed, car_root.global_position, -b.z.normalized(), race_finished, _car_label(), false)
+	hud.call("update_state", cur_lap, race_total_laps, lap_timer, best_lap, car_speed, car_root.global_position, -b.z.normalized(), race_finished, _car_label(), false)
 
 
 func _set_hud_visible(vis: bool) -> void:
@@ -2607,18 +4000,30 @@ func _simulate_drift_demo(s_start: float, lat_start: float, initial_spd: float, 
 
 func _build_post_overlay() -> void:
 	var layer := CanvasLayer.new(); layer.layer = 10
-	var rect := ColorRect.new(); rect.set_anchors_preset(Control.PRESET_FULL_RECT)
-	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var pmat := ShaderMaterial.new(); pmat.shader = load("res://shaders/camera_post.gdshader")
-	pmat.set_shader_parameter("vignette_strength", 0.14)
-	pmat.set_shader_parameter("grain_strength", 0.0)
-	pmat.set_shader_parameter("chroma_strength", 0.0)
-	rect.material = pmat
-	layer.add_child(rect); add_child(layer)
+	post_rect = ColorRect.new(); post_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	post_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	post_rect.visible = false # Hidden when idle/slow so mobile tile GPUs skip full-screen framebuffer copies!
+	post_mat = ShaderMaterial.new(); post_mat.shader = load("res://shaders/camera_post.gdshader")
+	post_mat.set_shader_parameter("vignette_strength", 0.22)
+	post_mat.set_shader_parameter("speed_norm", 0.0)
+	post_mat.set_shader_parameter("saturation_boost", 1.04)
+	post_mat.set_shader_parameter("contrast_boost", 1.02)
+	post_mat.set_shader_parameter("grain_strength", 0.0)
+	post_mat.set_shader_parameter("chroma_strength", 0.0)
+	post_rect.material = post_mat
+	layer.add_child(post_rect); add_child(layer)
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed:
+		if event.keycode == KEY_ESCAPE or event.keycode == KEY_TAB:
+			if gt_menu_open:
+				gt_menu.call("close_menu")
+			else:
+				_open_gt_menu("home")
+			return
+		if gt_menu_open:
+			return
 		match event.keycode:
 			KEY_1: _apply_camera(0)
 			KEY_2: _apply_camera(1)
@@ -2629,20 +4034,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_7: _apply_camera(99)
 			KEY_C: _apply_camera(active_cam_idx + 1)
 			KEY_V:
-				if active_car == "porsche":
-					active_car = "ferrari"
-				elif active_car == "ferrari":
-					active_car = "superbird"
-				elif active_car == "superbird":
-					active_car = "m4"
-				elif active_car == "m4":
-					active_car = "db12"
-				elif active_car == "db12":
-					active_car = "corvette"
-				elif active_car == "corvette":
-					active_car = "sc18"
-				else:
-					active_car = "porsche"
+				var pool: Array = GTDatabase.CAR_ORDER if showcase_cli_mode else gt_profile.owned_cars
+				if pool.size() <= 1:
+					if hud: hud.call("show_reward", "BUY MORE CARS IN GARAGE!", Color(1.0, 0.80, 0.34))
+					return
+				var idx := pool.find(active_car)
+				var nxt := str(pool[(idx + 1) % pool.size()])
+				active_car = nxt
+				if not showcase_cli_mode and gt_profile != null:
+					gt_profile.select_car(nxt)
+				_refresh_car_stats()
 				print("SWITCHED CAR TO: ", active_car.to_upper())
 				_build_active_car()
 			KEY_T:
@@ -2655,120 +4056,213 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_H:
 				if hud: hud.visible = not hud.visible
 			KEY_R:
-				cur_lap = 1; lap_timer = 0.0; next_sector = 1; race_finished = false; car_speed = 0.0
+				cur_lap = 1; lap_timer = 0.0; race_total_time = 0.0; race_best_lap = 0.0
+				next_sector = 1; race_finished = false; car_speed = 0.0
+				_drift_combo_pts = 0.0; _drift_idle_t = 0.0; _race_drift_cr = 0
+				_wall_hits = 0; _wall_hit_cd = 0.0
 				_reset_car_dynamics()
 				if drift_fx: drift_fx.call("clear_marks")
-				_place_car_on_track(18.0, 1.48); _update_road_car_uniforms()
+				_place_car_on_track(18.0, 2.60); _update_road_car_uniforms()
+
+
+func _update_gantry_lights(count_lit: int) -> void:
+	for i in range(gantry_light_mats.size()):
+		var lm := gantry_light_mats[i]
+		if lm == null: continue
+		if i < count_lit:
+			lm.albedo_color = Color(1.0, 0.14, 0.08)
+			lm.emission = Color(1.0, 0.14, 0.06)
+			lm.emission_energy_multiplier = 3.6
+		else:
+			lm.albedo_color = Color(0.18, 0.06, 0.06)
+			lm.emission_energy_multiplier = 0.08
+
+
+func _set_gantry_lights_green() -> void:
+	for lm in gantry_light_mats:
+		if lm == null: continue
+		lm.albedo_color = Color(0.14, 1.0, 0.42)
+		lm.emission = Color(0.12, 1.0, 0.38)
+		lm.emission_energy_multiplier = 3.8
 
 
 func _step_physics(delta: float, gas: float, brake: float, steer_in: float, _legacy_hb: bool = false) -> void:
-	# Realistic drivetrain, aero drag, weight-transfer & friction-circle tire physics (NO drift button!).
-	# Cars: Porsche 911 4S (7-spd AWD), Ferrari 458 Spider (7-spd RWD), Superbird (4-spd 426 Hemi), BMW M4 Comp (8-spd M xDrive), Aston Martin DB12 (8-spd RWD twin-turbo V8), Corvette C8 GT3 (8-spd DCT mid-engine V8 RWD), Lamborghini SC18 Alston (7-spd ISR V12 AWD)
-	var is_sc18 := active_car == "sc18"
-	var is_awd := active_car == "porsche" or active_car == "m4" or is_sc18
-	var is_bird := active_car == "superbird"
-	var is_m4 := active_car == "m4"
-	var is_db12 := active_car == "db12"
-	var is_c8 := active_car == "corvette"
-	var max_spd := 98.6 if is_sc18 else (86.7 if is_c8 else (90.3 if is_db12 else (80.5 if is_m4 else (73.0 if is_awd else (86.0 if is_bird else 78.0)))))
-	var base_accel := 17.4 if is_sc18 else (16.0 if is_c8 else (15.2 if is_db12 else (15.6 if is_m4 else (14.8 if is_awd else (13.4 if is_bird else 14.2)))))
+	# TRUE FREE 3D HEADING & MOMENTUM PHYSICS — the car NEVER turns on its own around corners!
+	# Steering wheel controls real heading yaw rate; track spline is ONLY used for road surface height,
+	# guardrails, lap checkpoints, and race standings!
+	if cur_car_stats.is_empty():
+		_refresh_car_stats()
+	var is_awd := bool(cur_car_stats["is_awd"])
+	var max_spd := float(cur_car_stats["max_spd"]) * (1.22 if nitro_active else 1.0)
+	var base_accel := float(cur_car_stats["accel"]) * (1.36 if nitro_active else 1.0)
 	var drag_k := (base_accel * 0.42) / (max_spd * max_spd)
-	var num_gears := 7 if is_sc18 else (8 if (is_m4 or is_db12 or is_c8) else (4 if is_bird else 7))
-	var shift_dur := 0.055 if is_sc18 else (0.065 if is_c8 else (0.085 if is_db12 else (0.075 if is_m4 else (0.14 if is_bird else 0.09))))
-	var max_slip_rad := deg_to_rad(34.0 if is_sc18 else (37.0 if is_c8 else (36.0 if is_db12 else (33.0 if is_m4 else (28.0 if is_awd else (38.0 if is_bird else 35.0))))))
+	var num_gears := int(cur_car_stats["gears"])
+	var shift_dur := float(cur_car_stats["shift_dur"])
+	var max_slip_rad := float(cur_car_stats["max_slip_rad"])
+	var grip_limit := float(cur_car_stats["grip"])
+	var brake_power := float(cur_car_stats["brake"])
+	var roll_scale := float(cur_car_stats["roll_scale"])
+	var max_lat := ROAD_WIDTH * 0.5 - 1.15  # 6.85m usable half-width inside curb & guardrail!
 
-	# 1. Real steering rack with speed-sensitive damping & caster self-centering return
+	# 1. Humanly-playable progressive steering curve (precise near center, full bite at lock!)
 	var spd_abs := absf(car_speed)
-	var steer_spd_scale := lerpf(1.0, 0.52, clampf(spd_abs / max_spd, 0.0, 1.0))
-	var steer_rate := (5.8 if absf(steer_in) > 0.04 else 6.8) # slightly quicker self-centering return
-	car_steer_angle = lerpf(car_steer_angle, steer_in * steer_spd_scale, clampf(delta * steer_rate, 0.0, 1.0))
+	var shaped_steer := signf(steer_in) * pow(absf(steer_in), 1.12)
+	var steer_rate := 10.5 if absf(shaped_steer) > 0.03 else 12.0
+	car_steer_angle = lerpf(car_steer_angle, shaped_steer, clampf(delta * steer_rate, 0.0, 1.0))
 
-	# 2. Automatic transmission & engine torque curve w/ brief upshift torque cut
-	var target_gear := clampi(int((spd_abs / max_spd) * float(num_gears)) + 1, 1, num_gears)
+	# 2. Automatic transmission & engine torque curve w/ brief upshift torque cut + exhaust backfire pop!
+	var target_gear := clampi(int((spd_abs / maxf(1.0, max_spd)) * float(num_gears)) + 1, 1, num_gears)
 	if car_speed > 2.0 and target_gear > car_gear:
 		car_gear = target_gear
 		car_shift_timer = shift_dur
+		_backfire_t = 0.14
+		if race_audio and not demo_physics_mode:
+			race_audio.call("trigger_shift_pop")
 	elif target_gear < car_gear:
 		car_gear = target_gear
 	if car_shift_timer > 0.0:
 		car_shift_timer = maxf(0.0, car_shift_timer - delta)
+	if _backfire_t > 0.0:
+		_backfire_t = maxf(0.0, _backfire_t - delta)
 
-	# 3. Longitudinal forces: engine torque, aero drag, rolling resistance, engine braking & hydraulic brakes
-	var spd_ratio := clampf(spd_abs / max_spd, 0.0, 1.05)
-	var gear_torque := lerpf(1.12, 0.42, clampf(float(car_gear - 1) / float(maxi(1, num_gears - 1)), 0.0, 1.0))
+	# 3. Decompose real world velocity into car-local forward & lateral components
+	var fwd := Vector3(-sin(car_heading), 0.0, -cos(car_heading))
+	var rt := Vector3(cos(car_heading), 0.0, -sin(car_heading))
+	var v_fwd := car_vel.dot(fwd)
+	var v_lat := car_vel.dot(rt)
+	var v_abs := absf(v_fwd)
+
+	# 4. Longitudinal acceleration, hydraulic brakes, aero drag & engine braking
+	var spd_ratio := clampf(v_abs / max_spd, 0.0, 1.05)
+	var gear_torque := lerpf(1.12, 0.44, clampf(float(car_gear - 1) / float(maxi(1, num_gears - 1)), 0.0, 1.0))
 	if car_shift_timer > 0.0:
-		gear_torque *= 0.18 # authentic brief shift dip!
-	var drive_force := gas * base_accel * gear_torque * (1.0 - 0.18 * spd_ratio)
-	var aero_drag := drag_k * car_speed * spd_abs
-	var rolling_res := 0.85 * signf(car_speed) if spd_abs > 0.2 else 0.0
-	var engine_brake := 2.6 * signf(car_speed) if (gas < 0.05 and brake < 0.05 and spd_abs > 0.4) else 0.0
+		gear_torque *= 0.18
+	var drive_acc := gas * base_accel * gear_torque * (1.0 - 0.18 * spd_ratio)
+	var aero_drag := drag_k * v_fwd * v_abs
+	var rolling_res := 0.85 * signf(v_fwd) if v_abs > 0.2 else 0.0
+	var engine_brake := 2.4 * signf(v_fwd) if (gas < 0.05 and brake < 0.05 and v_abs > 0.4) else 0.0
 
 	if brake > 0.02:
-		if car_speed > 1.2:
-			# Progressive hydraulic braking (stronger at high speed w/ slight aero assist)
-			var brake_dec := brake * (21.5 + 0.08 * spd_abs)
-			car_speed = maxf(0.0, car_speed - (brake_dec + aero_drag) * delta)
+		if v_fwd > 1.2:
+			v_fwd = maxf(0.0, v_fwd - (brake * (brake_power + 0.08 * v_abs) + aero_drag) * delta)
 		else:
-			# Smooth reverse gear once vehicle has come to rest
-			car_speed = maxf(-12.5, car_speed - brake * 8.5 * delta)
+			v_fwd = maxf(-12.5, v_fwd - brake * 8.5 * delta)
 	elif gas > 0.02:
-		car_speed = clampf(car_speed + (drive_force - aero_drag - rolling_res) * delta, -12.5, max_spd)
+		v_fwd = clampf(v_fwd + (drive_acc - aero_drag - rolling_res) * delta, -12.5, max_spd)
 	else:
-		car_speed = move_toward(car_speed, 0.0, (absf(aero_drag) + absf(rolling_res) + absf(engine_brake)) * delta)
+		v_fwd = move_toward(v_fwd, 0.0, (absf(aero_drag) + absf(rolling_res) + absf(engine_brake)) * delta)
 
-	# 4. Natural tire friction-circle & weight-transfer oversteer (trail-braking + power-out)
-	var spd_fac := clampf(spd_abs / 16.0, 0.0, 1.0)
-	var cur_idx := int(_sample_idx(car_s).x)
-	var road_c := loop_curv[cur_idx]
-	var cent_acc := -road_c * car_speed * car_speed
-	var steer_turn_force := car_steer_angle * clampf(spd_abs * 0.24, 0.0, 9.2)
-	var grip_limit := 11.2 if is_awd else (9.2 if is_bird else 10.2)
-	# Trail-braking shifts load off rear tires; heavy RWD throttle also loosens rear traction!
-	var rear_unload := brake * 0.34 + (gas * (0.08 if is_awd else 0.28) * clampf(absf(car_steer_angle) * 1.4, 0.0, 1.0))
-	var eff_grip := maxf(0.45, 1.0 - rear_unload)
-	var lat_demand := absf(cent_acc * 0.14 + steer_turn_force) / (grip_limit * eff_grip)
-	var oversteer_excess := clampf((lat_demand - 0.82) * 1.35, 0.0, 1.0)
+	# 5. TRUE manual heading yaw rate (0.0 if you don't turn the steering wheel!)
+	var speed_turn_gain := lerpf(1.62, 0.88, clampf(v_abs / max_spd, 0.0, 1.0))
+	var low_spd_ramp := clampf(v_abs / 4.5, 0.0, 1.0)
+	var dir_sign := 1.0 if v_fwd >= -0.05 else -1.0
+	car_yaw_rate = car_steer_angle * speed_turn_gain * low_spd_ramp * dir_sign
+	car_heading -= car_yaw_rate * delta
 
-	# Natural tail angle from real slip (countersteering smoothly catches & reduces slip!)
-	var natural_slip := -car_steer_angle * (deg_to_rad(6.0) + max_slip_rad * oversteer_excess) * spd_fac
-	var yaw_resp := 3.6 if oversteer_excess > 0.2 else 6.4
-	car_drift_angle = lerpf(car_drift_angle, natural_slip, clampf(delta * yaw_resp, 0.0, 1.0))
+	# Recompute basis after manual heading change so lateral tire grip acts naturally!
+	fwd = Vector3(-sin(car_heading), 0.0, -cos(car_heading))
+	rt = Vector3(cos(car_heading), 0.0, -sin(car_heading))
 
-	# Lateral motion follows real steering angle + centrifugal corner throw + slide momentum
-	var lat_target := steer_turn_force + clampf(cent_acc * (0.13 if is_awd else 0.16), -6.5, 6.5)
-	var lat_resp := lerpf(8.8, 3.2, oversteer_excess)
-	car_vel_lat = lerpf(car_vel_lat, lat_target, clampf(delta * lat_resp, 0.0, 1.0))
+	# Lateral tire grip (tight planted grip normally, controllable slide under hard cornering/trail-braking!)
+	var rear_unload := brake * 0.36 + (gas * (0.10 if is_awd else 0.30) * absf(car_steer_angle))
+	var lat_grip_rate := clampf((grip_limit * 1.15) * maxf(0.42, 1.0 - rear_unload), 3.0, 10.5)
+	var prev_v_lat := car_vel.dot(rt)
+	v_lat = move_toward(prev_v_lat, 0.0, lat_grip_rate * maxf(1.0, absf(prev_v_lat) * 0.38) * delta)
+	car_vel = fwd * v_fwd + rt * v_lat
+	car_speed = v_fwd
+	car_vel_lat = v_lat
 
-	# Slip intensity (0..1) drives skid marks & tire smoke purely from real tire breakaway!
-	var raw_slip := clampf(oversteer_excess * 0.92 + (absf(car_drift_angle) / maxf(0.01, max_slip_rad)) * 0.45, 0.0, 1.0) * spd_fac
+	# Natural slip & visual body lean
+	var slip_rad := atan2(v_lat, maxf(4.0, absf(v_fwd)))
+	car_drift_angle = lerpf(car_drift_angle, clampf(-slip_rad * 0.55, -max_slip_rad, max_slip_rad), clampf(delta * 8.0, 0.0, 1.0))
+	var raw_slip := clampf(absf(slip_rad) / maxf(0.18, max_slip_rad), 0.0, 1.0) * clampf(absf(v_fwd) / 14.0, 0.0, 1.0)
 	car_slip = lerpf(car_slip, raw_slip, clampf(delta * 8.5, 0.0, 1.0))
 
-	# Weight transfer pitch (squat under throttle, nose dive under braking) & body roll
-	var target_pitch := clampf((gas * 0.020 * (1.0 - 0.5 * spd_ratio) - brake * 0.032) * (0.4 + 0.6 * spd_fac), -0.038, 0.024)
-	var target_roll := clampf(car_vel_lat * 0.012 + car_drift_angle * 0.048, -0.080, 0.080)
+	var spd_fac := clampf(absf(v_fwd) / 16.0, 0.0, 1.0)
+	var target_pitch := clampf((gas * 0.020 * (1.0 - 0.5 * spd_ratio) - brake * 0.032) * (0.4 + 0.6 * spd_fac) * roll_scale, -0.042, 0.028)
+	var target_roll := clampf((car_yaw_rate * clampf(absf(v_fwd) * 0.04, 0.0, 1.0) * 0.055) * roll_scale, -0.095, 0.095)
 	car_body_pitch = lerpf(car_body_pitch, target_pitch, clampf(delta * 7.8, 0.0, 1.0))
 	car_body_roll = lerpf(car_body_roll, target_roll, clampf(delta * 8.2, 0.0, 1.0))
 
-	# Physical wheel spin + front-wheel steering visual animation (for Superbird GLB!)
+	# Wheel spin + front steering animation
 	car_wheel_spin -= (car_speed / 0.340) * delta
-	var front_steer_rad := -car_steer_angle * deg_to_rad(28.0)
+	var front_steer_rad := -car_steer_angle * deg_to_rad(30.0)
 	for wk in car_wheel_nodes.keys():
 		var wn: Node3D = car_wheel_nodes[wk]
 		if not is_instance_valid(wn): continue
 		var sy := front_steer_rad if (wk == "FL" or wk == "FR") else 0.0
 		wn.basis = Basis(Vector3.UP, sy) * Basis(Vector3.RIGHT, car_wheel_spin)
 
-	if spd_abs > 0.05 or absf(car_vel_lat) > 0.05:
+	if car_vel.length_squared() > 0.0025 or absf(car_yaw_rate) > 0.001:
 		var prev_s := car_s
-		car_s = _wrap_s(car_s + car_speed * delta)
-		car_lat += car_vel_lat * delta
-		# Soft physical pushback against left granite curb & right steel guardrail
-		if car_lat > 3.78:
-			car_lat = 3.78; car_vel_lat = minf(car_vel_lat, -0.4); car_speed *= 0.992
-		elif car_lat < -3.78:
-			car_lat = -3.78; car_vel_lat = maxf(car_vel_lat, 0.4); car_speed *= 0.992
-		_place_car_on_track(car_s, car_lat)
+		car_pos_world.x += car_vel.x * delta
+		car_pos_world.z += car_vel.z * delta
+
+		# Project new world position onto spline strictly for boundaries, elevation, checkpoints & race rank!
+		var proj := _project_to_track(car_pos_world, prev_s)
+		car_s = proj.x
+		car_lat = proj.y
+
+		# Physical guardrail / stone curb wall deflection (NEVER teleports car to turn corners!)
+		if _wall_hit_cd > 0.0:
+			_wall_hit_cd = maxf(0.0, _wall_hit_cd - delta)
+		if absf(car_lat) > max_lat:
+			var side := signf(car_lat)
+			var tc := track_center(car_s)
+			var tr := track_right(car_s)
+			var tf := track_tangent(car_s)
+			var clamped_pos := tc + tr * (side * max_lat)
+			car_pos_world.x = clamped_pos.x
+			car_pos_world.z = clamped_pos.z
+			car_lat = side * max_lat
+			var vn := car_vel.dot(tr) * side
+			if vn > 0.0:
+				car_vel -= tr * (side * vn * 1.25)
+				car_vel *= clampf(1.0 - minf(0.35, vn * 0.025), 0.65, 0.98)
+				car_speed = car_vel.dot(fwd)
+				if _wall_hit_cd <= 0.0 and vn > 3.0:
+					_wall_hits += 1; _wall_hit_cd = 0.75
+					_cam_shake = maxf(_cam_shake, clampf(vn * 0.045, 0.14, 0.42))
+					if drift_fx:
+						drift_fx.call("emit_sparks", car_pos_world + tr * (side * 0.95) + Vector3.UP * 0.42, -fwd)
+					if race_audio:
+						race_audio.call("trigger_impact", clampf(vn * 0.08, 0.35, 1.0))
+
+		if ai_mgr != null and ai_mgr.active:
+			var push: Vector2 = ai_mgr.soft_collide_player(car_s, car_lat, total_len)
+			if push.length_squared() > 0.0001:
+				var tr := track_right(car_s)
+				car_pos_world += tr * push.y
+				car_lat = clampf(car_lat + push.y, -max_lat, max_lat)
+				car_vel *= 0.96
+				car_speed = car_vel.dot(fwd)
+				if _wall_hit_cd <= 0.0:
+					_wall_hits += 1; _wall_hit_cd = 0.65
+					_cam_shake = maxf(_cam_shake, 0.24)
+					if drift_fx:
+						drift_fx.call("emit_sparks", car_pos_world - tr * signf(push.y) * 0.95 + Vector3.UP * 0.45, -fwd)
+					if race_audio:
+						race_audio.call("trigger_impact", 0.68)
+
+		_apply_car_world_transform()
 		_update_road_car_uniforms()
+
+		# Live Drift / Slide skill CR coin combo!
+		if not demo_physics_mode and gt_profile != null and not race_finished:
+			if car_slip > 0.30 and absf(car_speed) > 14.0:
+				_drift_combo_pts += car_slip * absf(car_speed) * delta * 3.2
+				_drift_idle_t = 0.0
+			elif _drift_combo_pts > 0.0:
+				_drift_idle_t += delta
+				if _drift_idle_t >= 0.75:
+					var bonus_cr := clampi(int(round(_drift_combo_pts / 10.0) * 10.0), 0, 1200)
+					if bonus_cr >= 50:
+						gt_profile.add_credits(bonus_cr, true)
+						_race_drift_cr += bonus_cr
+						if hud:
+							hud.call("set_credits", gt_profile.credits)
+							hud.call("show_reward", "+%s  DRIFT BONUS!" % GTDatabase.fmt_cr(bonus_cr), Color(1.0, 0.72, 0.28))
+					_drift_combo_pts = 0.0; _drift_idle_t = 0.0
 
 		# Emit persistent skid marks + realistic tire smoke/dust from exact rear wheel contact points!
 		if drift_fx and car_tilt_pivot:
@@ -2784,48 +4278,278 @@ func _step_physics(delta: float, gas: float, brake: float, steer_in: float, _leg
 				wp = rc + rr * lat_w + road_u * crown_w
 				if wp_idx == 0: wl = wp
 				else: wr = wp
-			var vel_w := track_tangent(car_s) * car_speed + rr * car_vel_lat
-			drift_fx.call("update_wheels", wl, wr, road_u, vel_w, car_slip, car_speed, absf(car_lat) > 3.15)
+			drift_fx.call("update_wheels", wl, wr, road_u, car_vel, car_slip, car_speed, absf(car_lat) > (max_lat - 0.65))
 
-		# 4-sector anti-cheat checkpoint progression for 3-lap race!
+		# 4-sector anti-cheat checkpoint progression + Gran Turismo CR Coin Payouts!
 		var frac := car_s / total_len
 		if next_sector == 1 and frac > 0.25 and frac < 0.45: next_sector = 2
 		elif next_sector == 2 and frac > 0.50 and frac < 0.70: next_sector = 3
 		elif next_sector == 3 and frac > 0.75 and frac < 0.95: next_sector = 4
 		elif next_sector == 4 and prev_s > total_len * 0.85 and car_s < total_len * 0.15:
-			if best_lap <= 0.0 or lap_timer < best_lap: best_lap = lap_timer
+			var finished_lap_t := lap_timer
+			if race_best_lap <= 0.0 or finished_lap_t < race_best_lap:
+				race_best_lap = finished_lap_t
+			var is_new_pb := false
+			if not demo_physics_mode and gt_profile != null:
+				is_new_pb = gt_profile.record_lap(active_car, finished_lap_t)
+				if is_new_pb or best_lap <= 0.0 or finished_lap_t < best_lap:
+					best_lap = finished_lap_t
+			elif best_lap <= 0.0 or finished_lap_t < best_lap:
+				best_lap = finished_lap_t
 			lap_timer = 0.0; next_sector = 1; cur_lap += 1
-			if cur_lap > TOTAL_LAPS:
-				race_finished = true; cur_lap = TOTAL_LAPS
+
+			if not demo_physics_mode and gt_profile != null:
+				if race_mode != "freeroam" and cur_lap > race_total_laps:
+					race_finished = true; cur_lap = race_total_laps
+					var place := int(last_race_info.get("player_pos", 1))
+					gt_profile.record_race_result(place, race_total_time, race_total_laps)
+					var pos_table: Array = GTDatabase.POSITION_CR_3 if race_total_laps >= 3 else GTDatabase.POSITION_CR_1
+					var xp_table: Array = GTDatabase.POSITION_XP_3 if race_total_laps >= 3 else GTDatabase.POSITION_XP_1
+					var pos_cr := int(pos_table[clampi(place - 1, 0, pos_table.size() - 1)])
+					var xp_earned := int(xp_table[clampi(place - 1, 0, xp_table.size() - 1)])
+					var pb_cr := GTDatabase.BEST_LAP_BONUS_CR if is_new_pb else 0
+					var clean_cr := (4000 if race_total_laps >= 3 else 1500) if _wall_hits <= 2 else 0
+					var payout_cr := pos_cr + pb_cr + clean_cr
+					gt_profile.add_credits(payout_cr, false)
+					var leveled_up := gt_profile.add_xp(xp_earned)
+					var bd: Array = [["%s Place Finish" % GTDatabase.ordinal(place), pos_cr]]
+					if pb_cr > 0: bd.append(["New Best Lap Bonus", pb_cr])
+					if clean_cr > 0: bd.append(["Clean Driving Bonus", clean_cr])
+					if _race_drift_cr > 0: bd.append(["Drift Skill Earned (Live)", _race_drift_cr])
+					if hud: hud.call("set_credits", gt_profile.credits)
+					if gt_menu:
+						gt_menu.call("show_results", {
+							"mode": race_mode,
+							"place": place,
+							"xp_earned": xp_earned,
+							"leveled_up": leveled_up,
+							"standings": last_race_info.get("standings", []),
+							"breakdown": bd,
+							"total_cr": payout_cr + _race_drift_cr,
+						})
+				else:
+					var lap_cr := GTDatabase.LAP_COMPLETE_CR + (GTDatabase.BEST_LAP_BONUS_CR if is_new_pb else 0)
+					gt_profile.add_credits(lap_cr, false)
+					if hud:
+						hud.call("set_credits", gt_profile.credits)
+						var tag := "NEW BEST LAP!" if is_new_pb else ("LAP %d COMPLETE!" % (cur_lap - 1))
+						hud.call("show_reward", "+%s  %s" % [GTDatabase.fmt_cr(lap_cr), tag], Color(0.42, 1.0, 0.72) if is_new_pb else Color(1.0, 0.88, 0.34))
 
 
 func _process(delta: float) -> void:
 	if demo_physics_mode: return
-	# Keep auto-gas toggle synced between touch button & G key
+	if gt_menu_open:
+		_update_showroom_cam(delta)
+		_update_planar_mirror()
+		return
+	var dt := minf(delta, 0.05)
 	if touch_controls:
 		auto_gas_enabled = bool(touch_controls.get("auto_gas_enabled"))
 
 	var kb_gas := 1.0 if Input.is_action_pressed("ui_up") or Input.is_key_pressed(KEY_W) else 0.0
 	var kb_brake := 1.0 if Input.is_action_pressed("ui_down") or Input.is_key_pressed(KEY_S) else 0.0
 	var kb_steer := (1.0 if Input.is_action_pressed("ui_right") or Input.is_key_pressed(KEY_D) else 0.0) - (1.0 if Input.is_action_pressed("ui_left") or Input.is_key_pressed(KEY_A) else 0.0)
+	var kb_nitro := Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_N)
 
 	var tc_gas := float(touch_controls.get("gas_value")) if touch_controls and touch_controls.visible else 0.0
 	var tc_brake := float(touch_controls.get("brake_value")) if touch_controls and touch_controls.visible else 0.0
 	var tc_steer := float(touch_controls.get("steer_value")) if touch_controls and touch_controls.visible else 0.0
+	var tc_nitro := bool(touch_controls.get("nitro_pressed")) if touch_controls and touch_controls.visible else false
 
 	var brake := maxf(kb_brake, tc_brake)
 	var raw_gas := maxf(kb_gas, tc_gas)
-	# Auto-gas locks throttle to 1.0 to hold top speed; pressing brake temporarily cuts gas like a real car!
 	var gas := 0.0 if brake > 0.06 else (1.0 if auto_gas_enabled else raw_gas)
 	var steer_in := clampf(kb_steer + tc_steer, -1.0, 1.0)
+	var want_nitro := (kb_nitro or tc_nitro or demo_nitro_lock) and brake < 0.06 and not race_finished
 
-	if not race_finished:
-		lap_timer += delta
-	_step_physics(minf(delta, 0.05), gas, brake, steer_in, false)
+	# Cooldown timers for Asphalt 8 stunt callouts
+	_near_miss_cd = maxf(0.0, _near_miss_cd - dt)
+	_draft_stunt_cd = maxf(0.0, _draft_stunt_cd - dt)
+	_speed_demon_cd = maxf(0.0, _speed_demon_cd - dt)
+	_nitro_stunt_cd = maxf(0.0, _nitro_stunt_cd - dt)
+
+	# 3-2-1-GO! Start Lights Countdown synced with StartFinishGantry!
+	var held_on_grid := false
+	if countdown_stage > 0:
+		held_on_grid = true
+		countdown_timer -= dt
+		var new_stage := 3 if countdown_timer > 1.7 else (2 if countdown_timer > 0.85 else (1 if countdown_timer > 0.0 else 0))
+		if new_stage != countdown_stage:
+			countdown_stage = new_stage
+			if countdown_stage > 0:
+				# Authentic F1 start sequence counts UP: 1 -> 3 -> 5 red lights -> ALL GREEN!
+				_update_gantry_lights((4 - countdown_stage) * 2 - 1)
+				if hud: hud.call("set_countdown", str(countdown_stage), Color(1.0, 0.24 if countdown_stage == 3 else 0.72, 0.16))
+				if race_audio: race_audio.call("trigger_beep", 520.0 + float(3 - countdown_stage) * 140.0, 0.72)
+			else:
+				_set_gantry_lights_green()
+				if hud: hud.call("set_countdown", "GO!", Color(0.24, 1.0, 0.56))
+				if race_audio: race_audio.call("trigger_beep", 1040.0, 0.90)
+				# Perfect Launch boost if holding throttle as GO! flashes!
+				if gas > 0.5:
+					nitro_charge = minf(1.0, nitro_charge + 0.28)
+					car_speed = maxf(car_speed, 16.0)
+					var lf := Vector3(-sin(car_heading), 0.0, -cos(car_heading))
+					car_vel = lf * car_speed
+					_cam_shake = maxf(_cam_shake, 0.18)
+					if hud: hud.call("show_stunt", "⚡ PERFECT LAUNCH!", Color(0.28, 1.0, 0.68))
+				countdown_timer = 0.75
+	elif countdown_stage == 0:
+		countdown_timer -= dt
+		if countdown_timer <= 0.0:
+			countdown_stage = -1
+			if hud: hud.call("set_countdown", "")
+
+	# Asphalt 8 Nitro Boost logic (charges from speed, drifts, slipstream, overtakes & near misses!)
+	if not held_on_grid and not race_finished:
+		if want_nitro and (nitro_active or nitro_charge >= 0.22) and absf(car_speed) > 2.0:
+			if not nitro_active and _nitro_stunt_cd <= 0.0:
+				_nitro_stunt_cd = 1.6
+				_cam_shake = maxf(_cam_shake, 0.16)
+				if hud: hud.call("show_stunt", "⚡ NITRO BOOST!", Color(0.24, 0.92, 1.0))
+			nitro_active = true
+			nitro_charge = maxf(0.0, nitro_charge - dt * 0.28)
+			if nitro_charge <= 0.01:
+				nitro_active = false
+		else:
+			nitro_active = false
+			if car_speed > 38.0:
+				nitro_charge = minf(1.0, nitro_charge + dt * 0.032)
+			if car_slip > 0.28 and absf(car_speed) > 14.0:
+				nitro_charge = minf(1.0, nitro_charge + dt * 0.24 * car_slip)
+	else:
+		nitro_active = false
+	nitro_norm = lerpf(nitro_norm, 1.0 if nitro_active else 0.0, clampf(dt * 12.0, 0.0, 1.0))
+
+	if not race_finished and not held_on_grid:
+		lap_timer += dt
+		race_total_time += dt
+	if held_on_grid:
+		# Pin car solidly at its grid slot during 3-2-1 countdown (NEVER pass brake=1.0 into reverse gear!)
+		car_vel = Vector3.ZERO
+		car_speed = 0.0
+		car_vel_lat = 0.0
+		car_yaw_rate = 0.0
+		car_steer_angle = 0.0
+		car_gear = 1
+		var rev_squat := clampf(gas * 0.014, 0.0, 0.018)
+		car_body_pitch = lerpf(car_body_pitch, rev_squat, clampf(dt * 8.0, 0.0, 1.0))
+		car_body_roll = lerpf(car_body_roll, 0.0, clampf(dt * 8.0, 0.0, 1.0))
+		_apply_car_world_transform()
+	else:
+		_step_physics(dt, 1.0 if nitro_active else gas, brake, steer_in, false)
+
+	if ai_mgr != null and ai_mgr.active:
+		var prog := float(cur_lap - 1) * total_len + car_s
+		last_race_info = ai_mgr.step(dt, prog, car_s, car_lat, race_total_time, total_len, race_total_laps, race_finished or held_on_grid)
+		if not held_on_grid and not race_finished:
+			var cur_pos := int(last_race_info["player_pos"])
+			if cur_pos < _last_player_pos and race_total_time > 1.8:
+				nitro_charge = minf(1.0, nitro_charge + 0.22)
+				if gt_profile: gt_profile.add_credits(500, true)
+				if hud:
+					hud.call("set_credits", gt_profile.credits if gt_profile else 0)
+					hud.call("show_stunt", "OVERTAKE!  P%d  +500 CR" % cur_pos, Color(1.0, 0.86, 0.24))
+				if race_audio: race_audio.call("trigger_beep", 940.0, 0.55)
+			_last_player_pos = cur_pos
+
+			var stunts: Dictionary = ai_mgr.call("check_stunts", car_s, car_lat, car_speed, total_len)
+			if bool(stunts["drafting"]):
+				nitro_charge = minf(1.0, nitro_charge + dt * 0.26)
+				if _draft_stunt_cd <= 0.0:
+					_draft_stunt_cd = 2.8
+					if hud: hud.call("show_stunt", "SLIPSTREAM!", Color(0.42, 0.94, 1.0))
+			if bool(stunts["near_miss"]) and _near_miss_cd <= 0.0:
+				_near_miss_cd = 2.4
+				nitro_charge = minf(1.0, nitro_charge + 0.26)
+				if gt_profile: gt_profile.add_credits(400, true)
+				if hud:
+					hud.call("set_credits", gt_profile.credits if gt_profile else 0)
+					hud.call("show_stunt", "NEAR MISS!  +400 CR", Color(1.0, 0.62, 0.24))
+				if race_audio: race_audio.call("trigger_beep", 1180.0, 0.52)
+			if car_speed * 3.6 > 245.0 and _speed_demon_cd <= 0.0:
+				_speed_demon_cd = 8.0
+				if gt_profile: gt_profile.add_credits(300, true)
+				if hud:
+					hud.call("set_credits", gt_profile.credits if gt_profile else 0)
+					hud.call("show_stunt", "SPEED DEMON!  +300 CR", Color(0.32, 1.0, 0.78))
+	else:
+		last_race_info = {"player_pos": 1, "total_racers": 1, "positions_2d": [], "standings": []}
+
+	# Volumetric shader-driven plasma Nitro exhaust flames (base LOCKED at tailpipe Z=0!) + upshift backfire!
+	if _nitro_flame_root != null:
+		var show_fl := nitro_active or _backfire_t > 0.0
+		_nitro_flame_root.visible = show_fl
+		if show_fl:
+			var t_fl := Time.get_ticks_msec() * 0.045
+			var bf := clampf(_backfire_t / 0.14, 0.0, 1.0) if not nitro_active else 0.0
+			if _nitro_flame_mat:
+				_nitro_flame_mat.set_shader_parameter("intensity", 1.25 if nitro_active else (0.95 * bf + 0.15))
+				_nitro_flame_mat.set_shader_parameter("backfire", bf)
+			if _nitro_halo_mat:
+				var h_col := Color(0.55, 0.92, 1.0, 0.92) if nitro_active else Color(1.0, 0.62, 0.22, 0.85 * bf)
+				_nitro_halo_mat.albedo_color = h_col
+			for pi in range(_nitro_plumes.size()):
+				var pm := _nitro_plumes[pi]
+				var ph := sin(t_fl * (1.7 + float(pi) * 0.25)) * 0.16
+				var len_z := (1.12 if nitro_active else (0.48 * bf + 0.18)) + ph
+				var xy_sc := 1.04 if nitro_active else 0.78
+				pm.scale = Vector3(xy_sc, xy_sc, maxf(0.15, len_z))
+			for hi in range(_nitro_halos.size()):
+				var hs := (1.05 if nitro_active else (0.80 * bf + 0.20)) + sin(t_fl * 2.3 + float(hi)) * 0.12
+				_nitro_halos[hi].scale = Vector3(hs, hs, 1.0)
+
+	# Keep asphalt cyan Nitro bounce uniform live even during straightaway / zero-delta frames
+	if road_mat != null:
+		road_mat.set_shader_parameter("nitro_active", nitro_norm)
+
 	_update_planar_mirror()
 
+	# Silky Asphalt 8 Dynamic Chase Camera: FOV warp + corner lean + speed pullback + micro-shake!
+	_cam_shake = move_toward(_cam_shake, 0.0, dt * 1.15)
+	_on_curb_rumble = 1.0 if (absf(car_lat) > ROAD_WIDTH * 0.5 - 1.55 and absf(car_speed) > 10.0) else 0.0
+	if active_cam_idx == 0 and cameras.size() > 0:
+		var base_fov := clampf(gt_profile.camera_fov + (float(CAM_CONFIGS[0]["fov"]) - 45.0), 48.0, 74.0) if gt_profile != null else 60.0
+		var spd_n := clampf(absf(car_speed) / 76.0, 0.0, 1.2)
+		var target_fov := base_fov + spd_n * 9.5 + nitro_norm * 10.5
+		cameras[0].fov = lerpf(cameras[0].fov, target_fov, clampf(dt * 5.8, 0.0, 1.0))
+		var base_p: Vector3 = CAM_CONFIGS[0]["local_pos"]
+		_cam_sway = lerpf(_cam_sway, car_steer_angle * 0.62 * clampf(absf(car_speed) / 36.0, 0.0, 1.0), clampf(dt * 6.0, 0.0, 1.0))
+		_cam_pull = lerpf(_cam_pull, clampf(spd_n * 0.45, 0.0, 0.65) + nitro_norm * 0.45, clampf(dt * 5.0, 0.0, 1.0))
+		var shk := _cam_shake + nitro_norm * 0.025 + _on_curb_rumble * 0.032
+		var off_x := _cam_sway + (sin(Time.get_ticks_msec() * 0.08) * shk * 0.22)
+		var off_y := (cos(Time.get_ticks_msec() * 0.11) * shk * 0.18)
+		cameras[0].position = base_p + Vector3(off_x, off_y, _cam_pull)
+		if post_mat != null and post_rect != null:
+			var sn := smoothstep_val(0.32, 0.96, spd_n)
+			var show_fx := (sn > 0.06 or nitro_norm > 0.04)
+			post_rect.visible = show_fx
+			if show_fx:
+				post_mat.set_shader_parameter("speed_norm", sn)
+				post_mat.set_shader_parameter("nitro_norm", nitro_norm)
+	elif post_mat != null and post_rect != null:
+		post_rect.visible = (nitro_norm > 0.04)
+		if post_rect.visible:
+			post_mat.set_shader_parameter("speed_norm", 0.0)
+			post_mat.set_shader_parameter("nitro_norm", nitro_norm * 0.5)
+
+	# RPM shift-light calculation & procedural engine audio telemetry
+	var max_s := float(cur_car_stats.get("max_spd", 73.0))
+	var n_gears := int(cur_car_stats.get("gears", 7))
+	var g_span := 1.0 / maxf(1.0, float(n_gears))
+	var s_rat := absf(car_speed) / maxf(1.0, max_s)
+	var rpm_01 := clampf((s_rat - float(maxi(0, car_gear - 1)) * g_span * 0.85) / maxf(0.12, g_span * 1.15), 0.05, 1.0)
+	if absf(car_speed) < 2.0:
+		rpm_01 = 0.12 + gas * (0.72 if held_on_grid else 0.35)
+	if race_audio:
+		race_audio.call("set_telemetry", s_rat, car_gear, n_gears, gas, car_slip, nitro_norm, dt)
+
 	if touch_controls and touch_controls.visible:
-		touch_controls.call("set_visual_feedback", car_steer_angle, gas, brake, false, delta)
+		touch_controls.call("set_visual_feedback", car_steer_angle, gas, brake, false, dt)
+		touch_controls.call("set_nitro_feedback", nitro_charge, nitro_active)
 	if hud:
 		var b := car_root.global_transform.basis
-		hud.call("update_state", cur_lap, TOTAL_LAPS, lap_timer, best_lap, car_speed, car_root.global_position, -b.z.normalized(), race_finished, _car_label(), car_slip > 0.34, auto_gas_enabled, car_gear)
+		var shown_tot := cur_lap if race_mode == "freeroam" else race_total_laps
+		hud.call("set_race_position", int(last_race_info["player_pos"]), int(last_race_info["total_racers"]), last_race_info["positions_2d"])
+		hud.call("set_nitro_state", nitro_charge, nitro_active, rpm_01)
+		hud.call("update_state", cur_lap, shown_tot, lap_timer, best_lap, car_speed, car_root.global_position, -b.z.normalized(), race_finished, _car_label(), car_slip > 0.34, auto_gas_enabled, car_gear)

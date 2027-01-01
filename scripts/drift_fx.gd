@@ -15,11 +15,19 @@ var prev_wheel: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 
 var smoke_emitters: Array[CPUParticles3D] = []
 var dust_emitters: Array[CPUParticles3D] = []
+var spark_emitter: CPUParticles3D
+var _spark_cd := 0.0
+
+
+func _process(delta: float) -> void:
+	if _spark_cd > 0.0:
+		_spark_cd = maxf(0.0, _spark_cd - delta)
 
 
 func _ready() -> void:
 	_setup_skid_marks()
 	_setup_particles()
+	_setup_sparks()
 
 
 func _setup_skid_marks() -> void:
@@ -117,6 +125,8 @@ func clear_marks() -> void:
 	has_prev = [false, false]
 	for e in smoke_emitters: e.emitting = false
 	for d in dust_emitters: d.emitting = false
+	if spark_emitter: spark_emitter.emitting = false
+	_spark_cd = 0.0
 
 
 func _stamp_segment(p0: Vector3, p1: Vector3, up_n: Vector3, opacity: float) -> void:
@@ -174,6 +184,41 @@ func update_wheels(wheel_l: Vector3, wheel_r: Vector3, road_up: Vector3, car_vel
 				has_prev[i] = true
 		else:
 			has_prev[i] = false
+
+
+func _setup_sparks() -> void:
+	spark_emitter = CPUParticles3D.new()
+	spark_emitter.name = "DriftSparks"
+	spark_emitter.emitting = false
+	spark_emitter.one_shot = true
+	spark_emitter.amount = 22
+	spark_emitter.lifetime = 0.36
+	spark_emitter.explosiveness = 0.85
+	spark_emitter.local_coords = false
+	var q := BoxMesh.new(); q.size = Vector3(0.035, 0.035, 0.26)
+	var sm := StandardMaterial3D.new()
+	sm.albedo_color = Color(1.0, 0.82, 0.28)
+	sm.emission_enabled = true
+	sm.emission = Color(1.0, 0.68, 0.16)
+	sm.emission_energy_multiplier = 4.2
+	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	spark_emitter.mesh = q
+	spark_emitter.material_override = sm
+	spark_emitter.direction = Vector3(0.0, 0.32, 1.0)
+	spark_emitter.spread = 36.0
+	spark_emitter.gravity = Vector3(0.0, -9.8, 0.0)
+	spark_emitter.initial_velocity_min = 6.0
+	spark_emitter.initial_velocity_max = 15.0
+	add_child(spark_emitter)
+
+
+func emit_sparks(world_pos: Vector3, back_dir: Vector3) -> void:
+	if spark_emitter == null or _spark_cd > 0.0: return
+	_spark_cd = 0.22
+	spark_emitter.global_position = world_pos
+	spark_emitter.direction = (back_dir + Vector3(0.0, 0.28, 0.0)).normalized()
+	spark_emitter.emitting = true
+	spark_emitter.restart()
 
 
 func burst_smoke_preview() -> void:
