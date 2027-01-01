@@ -1,0 +1,10 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://reboot/scripts/arcade_car.gd" id="1_acar"]
+
+[node name="PlayerCar" type="Node3D"]
+script = ExtResource("1_acar")
+
+[node name="TiltPivot" type="Node3D" parent="."]
+
+[node name="NitroFlames" type="Node3D" parent="TiltPivot"]

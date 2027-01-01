@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_schlick_ggx;
 
 // Apex Pass — Sunlit European Alps Meadow Grass & Triplanar Granite Cliff Terrain Shader
 
@@ -58,8 +58,11 @@ void fragment() {
 	if (is_valley > 0.5) {
 		// Lush sunlit rolling European alpine meadow & deep evergreen forest floor
 		vec2 uv_v1 = v_world_pos.xz * 0.018;
-		vec2 uv_v2 = v_world_pos.xz * 0.058 + vec2(2.1, 4.7);
-		vec3 gr_v = mix(texture(moss_albedo, uv_v1).rgb, texture(moss_albedo, uv_v2).rgb, 0.40);
+		vec3 gr_v = texture(moss_albedo, uv_v1).rgb;
+		if (fast_mode < 0.5) {
+			vec2 uv_v2 = v_world_pos.xz * 0.058 + vec2(2.1, 4.7);
+			gr_v = mix(gr_v, texture(moss_albedo, uv_v2).rgb, 0.40);
+		}
 		vec3 meadow = mix(vec3(0.11, 0.22, 0.08), vec3(0.24, 0.33, 0.12), macro * 0.72 + mid * 0.28);
 		col = mix(gr_v * vec3(0.74, 0.88, 0.58), meadow, 0.52);
 		float rock_v = 1.0 - smoothstep(0.58, 0.82, slope + (macro - 0.5) * 0.12);
@@ -72,14 +75,20 @@ void fragment() {
 		// Roadside sunlit alpine meadow grass, pine needle floor, crisp limestone cliff walls & gravel shoulder
 		vec2 uv1 = v_world_pos.xz * 0.15;
 		vec2 uv2 = v_world_pos.xz * 0.46 + vec2(1.9, 5.4);
-		vec3 grass_base = mix(texture(moss_albedo, uv1).rgb, texture(moss_albedo, uv2).rgb, 0.42);
+		vec3 grass_base = texture(moss_albedo, uv1).rgb;
+		if (fast_mode < 0.5) {
+			grass_base = mix(grass_base, texture(moss_albedo, uv2).rgb, 0.42);
+		}
 		vec3 grass = grass_base * mix(vec3(0.68, 0.86, 0.52), vec3(0.96, 0.94, 0.58), macro * 0.65);
-		vec3 pine_floor = texture(needle_albedo, uv1 * 0.85).rgb * vec3(0.50, 0.48, 0.34);
-
-		float needle_w = smoothstep(0.56, 0.86, macro * 0.6 + mid * 0.4) * 0.34;
+		if (fast_mode < 0.5) {
+			vec3 pine_floor = texture(needle_albedo, uv1 * 0.85).rgb * vec3(0.50, 0.48, 0.34);
+			float needle_w = smoothstep(0.56, 0.86, macro * 0.6 + mid * 0.4) * 0.34;
+			col = mix(grass, pine_floor, needle_w);
+		} else {
+			col = grass * mix(0.86, 1.12, macro * 0.6 + mid * 0.4);
+		}
 		// Crisp Dolomites/Alps rock exposure on embankment walls (eliminates flat green vertical wall look!)
 		float rock_w = 1.0 - smoothstep(0.58, 0.84, slope + (macro - 0.5) * 0.16);
-		col = mix(grass, pine_floor, needle_w);
 		col = mix(col, cliff_col, rock_w);
 		col *= mix(0.84, 1.12, mid);
 

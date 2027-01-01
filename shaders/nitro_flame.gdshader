@@ -48,7 +48,7 @@ void fragment() {
 	vec3 col = mix(o_col, m_col, smoothstep(0.20, 0.72, edge_soft));
 	col = mix(col, core_color, smoothstep(0.58, 0.96, edge_soft) * (1.0 - t * 0.65) + shock * 0.55);
 
-	float alpha = edge_soft * tip_fade * base_fade * streak * (0.68 + 0.32 * flow) * intensity;
-	ALBEDO = col * (2.6 + shock * 1.4 + backfire * 0.8) * alpha;
+	float alpha = edge_soft * tip_fade * base_fade * streak * (0.72 + 0.28 * flow) * intensity;
+	ALBEDO = col * (3.6 + shock * 1.8 + backfire * 1.0) * alpha;
 	ALPHA = clamp(alpha, 0.0, 1.0);
 }

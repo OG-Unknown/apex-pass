@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_schlick_ggx;
 
 // Apex Pass — Asphalt 8 Alps Motorsport Racing Tarmac (Sunlit Weathered Charcoal-Slate)
 // Lifted out of crushed black into rich high-detail European circuit asphalt with satin golden sheen,
@@ -137,8 +137,15 @@ void fragment() {
 		n_road = mix(n_road, n_micro, 0.26 * (1.0 - smoothstep(8.0, 32.0, cam_dist)));
 	}
 
-	// Sleek dry-satin motorsport asphalt (rich charcoal readability, ZERO wet mirror stripe!)
-	float base_r = clamp(mix(0.72, 0.56, groove * 0.45) + (r_tex - 0.5) * 0.14, 0.52, 0.84);
+	// Sleek dry-satin motorsport asphalt (rich charcoal readability, crisp normal-perturbed golden grain!)
+	float base_r = clamp(mix(0.74, 0.56, groove * 0.45) + (r_tex - 0.5) * 0.14, 0.52, 0.86);
+	vec3 vdir = normalize(CAMERA_POSITION_WORLD - v_world_pos);
+	vec3 half_v = normalize(vdir + normalize(sun_dir));
+	vec3 road_n = normalize(v_world_norm + vec3((n_road.x - 0.5) * 0.45, 0.0, (n_road.y - 0.5) * 0.45));
+	float road_glint = pow(max(dot(road_n, half_v), 0.0), 64.0);
+	float road_fresnel = pow(1.0 - clamp(dot(normalize(v_world_norm), vdir), 0.0, 1.0), 3.4);
+	em_out += vec3(1.0, 0.80, 0.50) * road_glint * (0.04 + 0.14 * groove) * (1.0 - white_line);
+	base_r = clamp(base_r - road_fresnel * 0.08, 0.42, 0.86);
 	ALBEDO = alb;
 	EMISSION = em_out;
 	NORMAL_MAP = n_road;

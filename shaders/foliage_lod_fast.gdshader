@@ -38,9 +38,12 @@ void vertex() {
 
 void fragment() {
 	float cam_d = length(CAMERA_POSITION_WORLD - v_world_pos);
+	if (cam_d > fade_end) {
+		discard;
+	}
 	vec4 tex = texture(albedo_tex, UV);
 	float dist_fade = 1.0 - smoothstep(fade_start, fade_end, cam_d);
-	ALPHA = tex.a * mix(0.22, 1.0, dist_fade);
+	ALPHA = tex.a * dist_fade;
 	ALPHA_SCISSOR_THRESHOLD = alpha_cutoff;
 
 	vec3 to_sun = normalize(sun_dir);

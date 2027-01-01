@@ -23,24 +23,51 @@ var rivals: Array[Dictionary] = []
 var active := false
 
 
+var _shared_ai_dark_mat: StandardMaterial3D
+var _shared_ai_glass_mat: StandardMaterial3D
+var _shared_ai_tire_mat: StandardMaterial3D
+var _shared_ai_chrome_mat: StandardMaterial3D
+var _shared_ai_ruby_mat: StandardMaterial3D
+
+
 func setup(world_ref: Node3D) -> void:
 	_world = world_ref
-	# Ultra-cheap soft feathered AO contact shadow blob under every AI car (2 tris -> grounds rivals like Asphalt 8!)
+	_shared_ai_dark_mat = StandardMaterial3D.new()
+	_shared_ai_dark_mat.albedo_color = Color(0.055, 0.058, 0.068)
+	_shared_ai_dark_mat.metallic = 0.22; _shared_ai_dark_mat.roughness = 0.56
+	_shared_ai_glass_mat = StandardMaterial3D.new()
+	_shared_ai_glass_mat.albedo_color = Color(0.04, 0.07, 0.11, 0.90)
+	_shared_ai_glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_shared_ai_glass_mat.metallic = 0.35; _shared_ai_glass_mat.roughness = 0.05
+	_shared_ai_glass_mat.clearcoat_enabled = true; _shared_ai_glass_mat.clearcoat = 0.85
+	_shared_ai_tire_mat = StandardMaterial3D.new()
+	_shared_ai_tire_mat.albedo_color = Color(0.06, 0.062, 0.066)
+	_shared_ai_tire_mat.roughness = 0.88
+	_shared_ai_chrome_mat = StandardMaterial3D.new()
+	_shared_ai_chrome_mat.albedo_color = Color(0.68, 0.70, 0.74)
+	_shared_ai_chrome_mat.metallic = 0.92; _shared_ai_chrome_mat.roughness = 0.24
+	_shared_ai_ruby_mat = StandardMaterial3D.new()
+	_shared_ai_ruby_mat.albedo_color = Color(0.72, 0.04, 0.04)
+	_shared_ai_ruby_mat.emission_enabled = true
+	_shared_ai_ruby_mat.emission = Color(1.0, 0.10, 0.06)
+	_shared_ai_ruby_mat.emission_energy_multiplier = 2.2
+	_shared_ai_ruby_mat.roughness = 0.12
+	# Tighter, richer feathered AO contact shadow blob under every AI car (no grey halo outside tires!)
 	var img := Image.create(64, 128, false, Image.FORMAT_RGBA8)
 	for y in range(128):
 		for x in range(64):
-			var dx := (float(x) - 31.5) / 28.0
-			var dy := (float(y) - 63.5) / 56.0
+			var dx := (float(x) - 31.5) / 25.0
+			var dy := (float(y) - 63.5) / 51.0
 			var d := sqrt(dx * dx + dy * dy)
-			var a := clampf(1.0 - smoothstep(0.32, 0.98, d), 0.0, 1.0) * 0.72
-			img.set_pixel(x, y, Color(0.0, 0.0, 0.0, a * a))
+			var a := clampf(1.0 - smoothstep(0.18, 0.90, d), 0.0, 1.0)
+			img.set_pixel(x, y, Color(0.0, 0.0, 0.0, a * a * 0.78))
 	_shadow_mat = StandardMaterial3D.new()
 	_shadow_mat.albedo_texture = ImageTexture.create_from_image(img)
 	_shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_shadow_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	_shadow_mesh = QuadMesh.new()
-	_shadow_mesh.size = Vector2(2.38, 4.95)
+	_shadow_mesh.size = Vector2(2.15, 4.55)
 
 
 func clear_rivals() -> void:
@@ -71,18 +98,64 @@ func _is_inside_wheel(node: Node) -> bool:
 	return false
 
 
-func _make_batched_material(src: Material, accent: Color) -> StandardMaterial3D:
+func _ai_mat_bucket_key(src: Material, mesh_name: String = "") -> String:
+	var mn := mesh_name.to_lower()
+	if "tire" in mn:
+		return "AI_TIRE"
+	if src == null:
+		return "AI_DARK"
+	var nm := src.resource_name.to_lower()
+	# Preserve hero painted/livery/plate/decal slots individually
+	if "paint" in nm or "main_decal" in nm or "second_decal" in nm or "bodypaint" in nm or "mesheszx1mtl" in nm or "livery" in nm or "plate" in nm or "badge" in nm or "crest" in nm or "logo" in nm:
+		return str(src.get_rid().get_id())
+	# Collapse redundant minor dark/interior/underbody/grille/trim/rubber slots across AI cars (massive draw-call win!)
+	if "glass" in nm or "window" in nm or "windshield" in nm:
+		return "AI_GLASS"
+	if "ruby" in nm or "taillight_led" in nm or "redlight" in nm or "tail_panel" in nm:
+		return "AI_RUBY"
+	if "tire" in nm or "tread" in nm or "sidewall" in nm or "rubber" in nm or "rim001" in nm:
+		return "AI_TIRE"
+	if "rim" in nm or "chrome" in nm or "argent" in nm or "rotor" in nm or "alum" in nm or "niquel" in nm:
+		return "AI_CHROME"
+	if "darktrim" in nm or "plastic" in nm or "interior" in nm or "carbon" in nm or "grill" in nm or "bezel" in nm or "frame" in nm or "underbody" in nm or "vinyl" in nm or "chassis" in nm or "plas" in nm or "seam" in nm or "soot" in nm or "black" in nm or "carpet" in nm or "dash" in nm or "engine" in nm or "pillars" in nm or "bulkhead" in nm:
+		return "AI_DARK"
+	return str(src.get_rid().get_id())
+
+
+func _make_batched_material(src: Material, accent: Color, bkey: String = "") -> Material:
+	if bkey == "AI_DARK" and _shared_ai_dark_mat != null: return _shared_ai_dark_mat
+	if bkey == "AI_GLASS" and _shared_ai_glass_mat != null: return _shared_ai_glass_mat
+	if bkey == "AI_TIRE" and _shared_ai_tire_mat != null: return _shared_ai_tire_mat
+	if bkey == "AI_CHROME" and _shared_ai_chrome_mat != null: return _shared_ai_chrome_mat
+	if bkey == "AI_RUBY" and _shared_ai_ruby_mat != null: return _shared_ai_ruby_mat
 	if src is StandardMaterial3D:
-		var mat := (src as StandardMaterial3D).duplicate() as StandardMaterial3D
-		var nm := mat.resource_name.to_lower()
+		var s_mat := src as StandardMaterial3D
+		var nm := s_mat.resource_name.to_lower()
+		if "paint" in nm or "main_decal" in nm or "second_decal" in nm or "bodypaint" in nm or "mesheszx1mtl" in nm:
+			# Share the EXACT unified Asphalt 8 liquid-gloss GPU pipeline with the player car!
+			if "porsche" in nm or "oem" in nm or "paint" in nm or "decal" in nm or "mesheszx1mtl" in nm:
+				var base_c := accent if "porsche" in nm else (Color(0.84, 0.855, 0.875) if "mesheszx1mtl" in nm else s_mat.albedo_color)
+				var lum := base_c.get_luminance()
+				var pm := ShaderMaterial.new()
+				pm.shader = load("res://shaders/car_paint_a8.gdshader")
+				pm.set_shader_parameter("shadow_color", base_c.darkened(0.42))
+				pm.set_shader_parameter("base_color", base_c)
+				pm.set_shader_parameter("crown_color", base_c.lightened(0.24))
+				if _world != null:
+					pm.set_shader_parameter("sun_dir", _world.get("env_sun_dir"))
+				pm.set_shader_parameter("metallic_base", 0.24)
+				pm.set_shader_parameter("gloss_strength", 0.78 if lum > 0.52 else 0.96)
+				pm.set_shader_parameter("paint_roughness", 0.065)
+				if s_mat.albedo_texture != null:
+					pm.set_shader_parameter("has_albedo_tex", 1.0)
+					pm.set_shader_parameter("albedo_tex", s_mat.albedo_texture)
+				else:
+					pm.set_shader_parameter("has_albedo_tex", 0.0)
+				return pm
+		var mat := s_mat.duplicate() as StandardMaterial3D
 		if "glass" in nm or "window" in nm:
 			mat.roughness = 0.05
 			mat.clearcoat_enabled = true; mat.clearcoat = 0.85
-		elif "paint" in nm or "main_decal" in nm or "body" in nm:
-			mat.roughness = 0.14
-			mat.clearcoat_enabled = true; mat.clearcoat = 0.92
-			if "porsche" in nm:
-				mat.albedo_color = accent
 		return mat
 	var fb := StandardMaterial3D.new()
 	fb.albedo_color = Color(0.18, 0.20, 0.22)
@@ -90,7 +163,7 @@ func _make_batched_material(src: Material, accent: Color) -> StandardMaterial3D:
 	return fb
 
 
-func _batch_subtree(root_node: Node3D, accent: Color, low_mode: bool, skip_wheels: bool) -> void:
+func _batch_subtree(root_node: Node3D, accent: Color, cast_ai_shadows: bool, skip_wheels: bool) -> void:
 	var groups: Dictionary = {}
 	var to_remove: Array[MeshInstance3D] = []
 	var stack: Array[Node] = [root_node]
@@ -98,8 +171,14 @@ func _batch_subtree(root_node: Node3D, accent: Color, low_mode: bool, skip_wheel
 		var cur: Node = stack.pop_back()
 		if cur is MeshInstance3D:
 			var mi := cur as MeshInstance3D
-			if low_mode:
-				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var nm_mi := String(mi.name).to_lower()
+			var pnm_mi := String(mi.get_parent().name).to_lower() if mi.get_parent() != null else ""
+			if "shadowhull" in nm_mi or "shadowhull" in pnm_mi:
+				# Smooth ~720-tri exterior shadow proxy: casts curved sunset shadow on MEDIUM/ULTRA, invisible to color pass!
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if cast_ai_shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				mi.visible = cast_ai_shadows
+				continue
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			if mi.mesh != null and (not skip_wheels or not _is_inside_wheel(mi)):
 				var rel_xf := Transform3D.IDENTITY
 				var walk: Node = mi
@@ -121,32 +200,34 @@ func _batch_subtree(root_node: Node3D, accent: Color, low_mode: bool, skip_wheel
 					var idx_arr: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if (arr.size() > Mesh.ARRAY_INDEX and arr[Mesh.ARRAY_INDEX] != null) else PackedInt32Array()
 					var src_mat: Material = mi.get_surface_override_material(s)
 					if src_mat == null: src_mat = m.surface_get_material(s)
-					var mkey := str(src_mat.get_rid().get_id()) if src_mat != null else "null"
+					var mkey := _ai_mat_bucket_key(src_mat, String(mi.name))
 					if not groups.has(mkey):
 						groups[mkey] = {
-							"mat": _make_batched_material(src_mat, accent),
+							"mat": _make_batched_material(src_mat, accent, mkey),
 							"verts": PackedVector3Array(),
 							"norms": PackedVector3Array(),
 							"uvs": PackedVector2Array(),
+							"idxs": PackedInt32Array(),
 						}
 					var g: Dictionary = groups[mkey]
 					var gv: PackedVector3Array = g["verts"]
 					var gn: PackedVector3Array = g["norms"]
 					var gu: PackedVector2Array = g["uvs"]
+					var gi: PackedInt32Array = g["idxs"]
+					var base_v := gv.size()
 					var n_basis := rel_xf.basis.inverse().transposed()
 					var has_uv := (uv_arr.size() == v_arr.size())
+					for k in range(v_arr.size()):
+						gv.append(rel_xf * v_arr[k])
+						gn.append((n_basis * n_arr[k]).normalized())
+						gu.append(uv_arr[k] if has_uv else Vector2.ZERO)
 					if idx_arr.size() > 0:
 						for ii in range(idx_arr.size()):
-							var k := idx_arr[ii]
-							gv.append(rel_xf * v_arr[k])
-							gn.append((n_basis * n_arr[k]).normalized())
-							gu.append(uv_arr[k] if has_uv else Vector2.ZERO)
+							gi.append(base_v + idx_arr[ii])
 					else:
 						for k in range(v_arr.size()):
-							gv.append(rel_xf * v_arr[k])
-							gn.append((n_basis * n_arr[k]).normalized())
-							gu.append(uv_arr[k] if has_uv else Vector2.ZERO)
-					g["verts"] = gv; g["norms"] = gn; g["uvs"] = gu
+							gi.append(base_v + k)
+					g["verts"] = gv; g["norms"] = gn; g["uvs"] = gu; g["idxs"] = gi
 				if can_merge:
 					to_remove.append(mi)
 		for ch in cur.get_children():
@@ -161,7 +242,8 @@ func _batch_subtree(root_node: Node3D, accent: Color, low_mode: bool, skip_wheel
 		return
 	var batched_mi := MeshInstance3D.new()
 	batched_mi.name = "BatchedMesh"
-	batched_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if low_mode else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	# ShadowHull handles curved AI directional shadows cleanly (~720 tris vs 28K tris!)
+	batched_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var am := ArrayMesh.new()
 	var sidx := 0
 	for mkey in groups.keys():
@@ -173,6 +255,7 @@ func _batch_subtree(root_node: Node3D, accent: Color, low_mode: bool, skip_wheel
 		arrays[Mesh.ARRAY_VERTEX] = gv
 		arrays[Mesh.ARRAY_NORMAL] = g["norms"]
 		arrays[Mesh.ARRAY_TEX_UV] = g["uvs"]
+		arrays[Mesh.ARRAY_INDEX] = g["idxs"]
 		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		am.surface_set_material(sidx, g["mat"])
 		sidx += 1
@@ -180,21 +263,21 @@ func _batch_subtree(root_node: Node3D, accent: Color, low_mode: bool, skip_wheel
 	root_node.add_child(batched_mi)
 
 
-func _build_batched_rival_body(car_id: String, accent: Color, low_mode: bool) -> Node3D:
-	# Merges static body meshes AND each wheel's sub-meshes per material (Superbird 318 draws -> ~18!!).
+func _build_batched_rival_body(car_id: String, accent: Color, cast_ai_shadows: bool) -> Node3D:
+	# Merges static body meshes AND each wheel's sub-meshes per material (Superbird 318 draws -> ~12!!).
 	var sc := _load_lod(car_id)
 	if sc == null: return null
 	var inst := sc.instantiate() as Node3D
 	if inst == null: return null
-	_batch_subtree(inst, accent, low_mode, true)
+	_batch_subtree(inst, accent, cast_ai_shadows, true)
 	for wk in ["FL", "FR", "RL", "RR"]:
 		var wn := inst.find_child("Wheel_" + wk, true, false)
 		if wn is Node3D:
-			_batch_subtree(wn as Node3D, accent, low_mode, false)
+			_batch_subtree(wn as Node3D, accent, cast_ai_shadows, false)
 	return inst
 
 
-func spawn_grid(player_car_id: String, start_s: float, player_stats: Dictionary, low_mode: bool) -> void:
+func spawn_grid(player_car_id: String, start_s: float, player_stats: Dictionary, low_mode: bool, cast_ai_shadows: bool = true) -> void:
 	clear_rivals()
 	if _world == null: return
 	# Build varied rival pool excluding duplicate of player's exact car when possible
@@ -216,7 +299,7 @@ func spawn_grid(player_car_id: String, start_s: float, player_stats: Dictionary,
 		var root := Node3D.new()
 		root.name = "AIRival_%d_%s" % [i, cid]
 		add_child(root)
-		var body := _build_batched_rival_body(cid, GTDatabase.CARS[cid]["accent"], low_mode)
+		var body := _build_batched_rival_body(cid, GTDatabase.CARS[cid]["accent"], cast_ai_shadows)
 		if body != null:
 			root.add_child(body)
 		# Plant grounded Asphalt-8 contact shadow blob beneath every AI car (zero shadow-map cost!)
@@ -225,7 +308,7 @@ func spawn_grid(player_car_id: String, start_s: float, player_stats: Dictionary,
 			sh_mi.mesh = _shadow_mesh
 			sh_mi.material_override = _shadow_mat
 			sh_mi.rotation.x = -PI * 0.5
-			sh_mi.position = Vector3(0.0, 0.045, 0.0)
+			sh_mi.position = Vector3(0.0, 0.025, 0.0)
 			sh_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			root.add_child(sh_mi)
 

@@ -17,3 +17,7 @@ assets/models_*/source/
 # OS files
 .DS_Store
 Thumbs.db
+
+build_shots/
+reboot_shots/
+

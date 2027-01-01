@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://reboot/scripts/sandbox_hud.gd" id="1_shud"]
+
+[node name="SandboxHUD" type="CanvasLayer"]
+script = ExtResource("1_shud")
