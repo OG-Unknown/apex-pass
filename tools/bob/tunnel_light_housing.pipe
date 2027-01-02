@@ -1,0 +1,11 @@
+# Bob v2.0 — Industrial Beveled Tunnel LED Fixture Housing (X=length 2.2m, Y=width 0.72m, Z=up)
+_body   = box(2.24, 0.74, 0.20) | bevel(top_rim, 0.035, segs=1)
+_recess = box(1.94, 0.44, 0.12) | move(0, 0, -0.08)
+_fin    = box(0.05, 0.80, 0.14) | move(0, 0, 0.03)
+_brk    = box(0.14, 0.46, 0.24) | bevel(vertical, 0.02, segs=1) | move(0, 0, 0.18)
+
+light_housing = _body
+ | cut(_recess)
+ | add(_fin, at=[(x, 0, 0) for x in [-0.75, -0.25, 0.25, 0.75]])
+ | add(_brk, at=[(-0.78, 0, 0), (0.78, 0, 0)])
+ | mat("steel", color=(0.15, 0.16, 0.19), metallic=0.72, roughness=0.42)

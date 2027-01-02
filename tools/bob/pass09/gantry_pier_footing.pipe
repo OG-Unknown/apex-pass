@@ -1,0 +1,13 @@
+# Bob v2.0 — Precast Concrete Gantry Pier Footing with Steel Baseplate & Anchor Bolts (Z-up, m)
+_plinth = box(2.40, 3.00, 0.52, z0=0.0) | bevel(top_rim, 0.08, segs=1)
+_pier   = box(1.88, 2.38, 1.85, z0=0.45) | bevel(vertical, 0.14, segs=1)
+_cap    = box(2.04, 2.52, 0.24, z0=2.22) | bevel(top_rim, 0.05, segs=1)
+_plate  = box(1.62, 1.98, 0.12, z0=2.42) | bevel(vertical, 0.04, segs=1)
+_bolt   = cyl(0.065, 0.16, segs=6, z0=2.50)
+
+gantry_pier_footing = _plinth
+ | add(_pier)
+ | add(_cap)
+ | add(_plate)
+ | add(_bolt, at=[(x, y, 0) for x in (-0.64, 0.64) for y in (-0.82, 0.82)])
+ | mat("concrete", color=(0.76, 0.72, 0.66), roughness=0.88)

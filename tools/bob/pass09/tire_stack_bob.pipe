@@ -1,0 +1,7 @@
+# Bob v2.0 — 3-High Motorsport Barrier Tire Stack (Z-up, m)
+_tire = pipe(0.38, 0.19, 0.28, segs=12) | bevel(outer_rim, 0.04, segs=1)
+
+tire_stack = _tire
+ | add(_tire, at=(0.03, -0.02, 0.26))
+ | add(_tire, at=(-0.02, 0.03, 0.52))
+ | mat("rubber", color=(0.11, 0.11, 0.12), roughness=0.88)

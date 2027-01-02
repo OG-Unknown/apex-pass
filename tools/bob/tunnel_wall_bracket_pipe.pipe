@@ -1,0 +1,11 @@
+# Bob v2.0 — Wall Conduit Pipe & Cable-Tray Clamp Bracket (mounts on upper chamfer wall)
+_plate = box(0.10, 0.24, 0.72) | bevel(vertical, 0.02, segs=1)
+_arm   = box(0.46, 0.12, 0.09) | move(0.22, 0, 0)
+_clamp = pipe(0.125, 0.085, 0.12, segs=12) | rot(90, 0, 0)
+_lip   = box(0.10, 0.22, 0.12) | move(0.44, 0, 0.05)
+
+wall_bracket = _plate
+ | add(_arm, at=[(0, 0, -0.22), (0, 0, 0.22)])
+ | add(_lip, at=[(0, 0, -0.22), (0, 0, 0.22)])
+ | add(_clamp, at=[(0.26, 0, 0.30), (0.26, 0, -0.10)])
+ | mat("steel", color=(0.18, 0.20, 0.23), metallic=0.76, roughness=0.40)

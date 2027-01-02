@@ -3,9 +3,11 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://c4cii4pmf8ghi"
-path="res://.godot/imported/corvette_c8_hero_corvette_c8_taillight_ruby.png-a1fe58a89c0e572f4452867cd5deef88.ctex"
+path.s3tc="res://.godot/imported/corvette_c8_hero_corvette_c8_taillight_ruby.png-a1fe58a89c0e572f4452867cd5deef88.s3tc.ctex"
+path.etc2="res://.godot/imported/corvette_c8_hero_corvette_c8_taillight_ruby.png-a1fe58a89c0e572f4452867cd5deef88.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "7d2f0ee492b83749bce0b4268e8ce307"
@@ -14,11 +16,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models_corvette/corvette_c8_hero_corvette_c8_taillight_ruby.png"
-dest_files=["res://.godot/imported/corvette_c8_hero_corvette_c8_taillight_ruby.png-a1fe58a89c0e572f4452867cd5deef88.ctex"]
+dest_files=["res://.godot/imported/corvette_c8_hero_corvette_c8_taillight_ruby.png-a1fe58a89c0e572f4452867cd5deef88.s3tc.ctex", "res://.godot/imported/corvette_c8_hero_corvette_c8_taillight_ruby.png-a1fe58a89c0e572f4452867cd5deef88.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/high_quality_mode=0
 compress/lossy_quality=0.7

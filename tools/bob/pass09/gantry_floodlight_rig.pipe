@@ -1,0 +1,11 @@
+# Bob v2.0 — Twin Stadium Floodlight Rig for Start Gantry (faces -Y, Z-up, m)
+_pole  = cyl(0.08, 1.35, segs=8, z0=0.0)
+_bar   = box(1.90, 0.14, 0.14, z0=1.24)
+_head  = box(0.76, 0.28, 0.46) | bevel(top_rim, 0.03, segs=1) | rot(18, 0, 0)
+_fin   = box(0.06, 0.36, 0.40) | rot(18, 0, 0)
+
+floodlight_rig = _pole
+ | add(_bar)
+ | add(_head, at=[(-0.58, -0.10, 1.48), (0.58, -0.10, 1.48)])
+ | add(_fin, at=[(-0.58, 0.08, 1.50), (0.58, 0.08, 1.50)])
+ | mat("steel", color=(0.24, 0.26, 0.30), metallic=0.76, roughness=0.38)

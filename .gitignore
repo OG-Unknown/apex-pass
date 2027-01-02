@@ -20,4 +20,6 @@ Thumbs.db
 
 build_shots/
 reboot_shots/
-
+reference_images_from_videos/
+*.apk
+*.apk.idsig

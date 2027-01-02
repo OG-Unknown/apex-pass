@@ -1,0 +1,15 @@
+# Bob v2.0 — Layered Steel Highway Billboard Truss Support Frame (Z-up, m)
+_leg   = box(0.24, 0.24, 5.45, z0=-0.45)
+_base  = box(0.62, 0.62, 0.48, z0=-0.50) | bevel(top_rim, 0.04, segs=1)
+_strut = box(0.14, 0.14, 3.60) | rot(-32, 0, 0) | move(0, 1.05, 1.25)
+_hbar  = box(7.80, 0.18, 0.18)
+_vbar  = box(0.16, 0.16, 2.75)
+
+billboard_truss_frame = _leg
+ | move(-2.45, 0.0, 0.0)
+ | add(_leg, at=(2.45, 0.0, 0.0))
+ | add(_base, at=[(-2.45, 0, 0), (2.45, 0, 0)])
+ | add(_strut, at=[(-2.45, 0, 0), (2.45, 0, 0)])
+ | add(_hbar, at=[(0, -0.18, 2.55), (0, -0.18, 3.85), (0, -0.18, 5.05)])
+ | add(_vbar, at=[(x, -0.18, 3.80) for x in (-3.65, -1.82, 0.0, 1.82, 3.65)])
+ | mat("steel", color=(0.24, 0.26, 0.30), metallic=0.76, roughness=0.40)

@@ -1,0 +1,14 @@
+# Bob v2.0 — Asphalt 8 Floating Nitro Bottle Canister (Z-up, m, centered at z=0)
+# Sleek tapered cylindrical tank + collar ring + neck + valve cap + bottom ring
+_body = cyl(0.24, 0.72, segs=10, z0=-0.42) | bevel(outer_rim, 0.05, segs=1)
+_shoulder = cyl(0.14, 0.16, segs=10, z0=0.28)
+_neck = cyl(0.085, 0.14, segs=8, z0=0.42)
+_valve = cyl(0.115, 0.08, segs=8, z0=0.54)
+_foot = cyl(0.26, 0.08, segs=10, z0=-0.46)
+
+nitro_canister = _body
+ | add(_shoulder)
+ | add(_neck)
+ | add(_valve)
+ | add(_foot)
+ | mat("shell", color=(0.82, 0.88, 0.94), metallic=0.82, roughness=0.22)

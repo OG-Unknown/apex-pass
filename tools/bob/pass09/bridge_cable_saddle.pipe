@@ -1,0 +1,11 @@
+# Bob v2.0 — Cast-Steel Suspension Bridge Cable Anchor Saddle (Y-axis cable, Z-up, m)
+_base  = box(1.55, 2.90, 0.42, z0=0.0) | bevel(vertical, 0.08, segs=1)
+_cheek = box(0.24, 2.50, 0.92, z0=0.36) | bevel(top_rim, 0.06, segs=1)
+_rib   = box(1.55, 0.22, 0.68, z0=0.34)
+_pin   = cyl(0.26, 1.66, axis=x, segs=10, z0=0.0) | move(0, 0, 0.96)
+
+bridge_cable_saddle = _base
+ | add(_cheek, at=[(-0.56, 0, 0), (0.56, 0, 0)])
+ | add(_rib, at=[(0, -0.92, 0), (0, 0, 0), (0, 0.92, 0)])
+ | add(_pin)
+ | mat("steel", color=(0.26, 0.29, 0.34), metallic=0.80, roughness=0.36)

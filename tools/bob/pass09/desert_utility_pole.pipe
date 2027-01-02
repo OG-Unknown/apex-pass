@@ -1,0 +1,12 @@
+# Bob v2.0 — Weathered Wooden Desert Utility Pole with Cross-Arm & Insulators (Z-up, m)
+_pole  = cone(0.19, 0.12, 9.60, segs=8, z0=-0.80)
+_arm   = box(2.85, 0.15, 0.16, z0=7.85) | bevel(vertical, 0.02, segs=1)
+_brace = box(0.06, 0.04, 1.05) | rot(0, 44, 0) | move(-0.46, 0.10, 7.46)
+_ins   = cone(0.065, 0.032, 0.22, segs=6, z0=7.99)
+
+desert_utility_pole = _pole
+ | add(_arm)
+ | add(_brace)
+ | add(_brace | mirror(x))
+ | add(_ins, at=[(x, 0.0, 0.0) for x in (-1.22, -0.46, 0.46, 1.22)])
+ | mat("wood", color=(0.44, 0.34, 0.25), roughness=0.92)

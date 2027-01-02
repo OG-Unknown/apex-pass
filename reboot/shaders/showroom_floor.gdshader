@@ -1,11 +1,9 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_schlick_ggx;
 
-// Sleek dark obsidian-graphite satin-gloss studio concrete floor
-uniform vec3 floor_dark : source_color = vec3(0.016, 0.019, 0.026);
-uniform vec3 floor_light : source_color = vec3(0.036, 0.042, 0.056);
-uniform vec3 grid_color : source_color = vec3(0.06, 0.52, 0.72);
-uniform float grid_size = 2.0;
+// Ultra-fast single-pass dark satin studio floor (ZERO texture fetches, ZERO white glare!)
+uniform float groove_radius = 3.18;
+uniform vec3 accent_color : source_color = vec3(0.0, 0.85, 1.0);
 
 varying vec3 v_world_pos;
 
@@ -13,17 +11,6 @@ float hash21(vec2 p) {
 	p = fract(p * vec2(127.1, 311.7));
 	p += dot(p, p + 34.53);
 	return fract(p.x * p.y);
-}
-
-float vnoise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	vec2 u = f * f * (3.0 - 2.0 * f);
-	return mix(
-		mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
-		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
-		u.y
-	);
 }
 
 void vertex() {
@@ -34,27 +21,24 @@ void fragment() {
 	vec2 p = v_world_pos.xz;
 	float dist = length(p);
 
-	// Subtle brushed concrete polish variation
-	float n_macro = vnoise(p * 0.30) * 0.62 + vnoise(p * 0.92 + 11.3) * 0.38;
-	float n_brush = vnoise(vec2(p.x * 5.2, p.y * 1.4) + 3.1);
-	vec3 col = mix(floor_dark, floor_light, n_macro * 0.72 + n_brush * 0.16);
+	// Soft overhead studio spotlight pool under car fading smoothly to dark studio perimeter (silky zero-block floor!)
+	float pool = exp(-pow(dist / 6.8, 2.0));
+	vec3 col = mix(vec3(0.020, 0.024, 0.032), vec3(0.068, 0.074, 0.088), pool);
 
-	// Faint crisp recessed hangar floor grid
-	vec2 gp = abs(fract(p / grid_size + 0.5) - 0.5) * grid_size;
-	float g_line = 1.0 - smoothstep(0.007, 0.022, min(gp.x, gp.y));
-	float g_fade = smoothstep(20.0, 4.2, dist) * smoothstep(2.9, 4.0, dist);
-	col = mix(col, grid_color, g_line * g_fade * 0.24);
+	// Subtle recessed machined turntable ring + thin tasteful car-matched accent edge
+	float gd = abs(dist - groove_radius);
+	float groove = 1.0 - smoothstep(0.012, 0.036, gd);
+	float accent = 1.0 - smoothstep(0.008, 0.024, abs(dist - (groove_radius + 0.042)));
+	col = mix(col, vec3(0.008, 0.010, 0.014), groove * 0.90);
+	col = mix(col, accent_color * 0.52, accent * 0.62);
 
-	// Radial studio vignette toward hangar walls
-	float perim = smoothstep(4.2, 21.0, dist);
-	col *= mix(1.0, 0.45, perim);
-
-	// Sleek dark satin-gloss roughness (0.18..0.28 near car) catching crisp HDR lightbar reflections
-	float rough = mix(0.18, 0.28, n_macro * 0.65 + n_brush * 0.35);
-	rough = mix(rough, 0.42, perim * 0.55);
+	// Seamless edge darkening so floor melts into dark studio backdrop without 3D fog!
+	float edge = smoothstep(8.0, 26.0, dist);
+	col = mix(col, vec3(0.020, 0.024, 0.032), edge);
 
 	ALBEDO = col;
-	METALLIC = 0.26;
-	ROUGHNESS = rough;
-	SPECULAR = 0.72;
+	EMISSION = accent_color * accent * 0.34;
+	METALLIC = 0.08;
+	ROUGHNESS = mix(0.34, 0.54, edge);
+	SPECULAR = 0.32;
 }

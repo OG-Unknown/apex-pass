@@ -16,59 +16,89 @@ const HERO_GLBS := {
 	"sc18":      "res://assets/models_sc18/lamborghini_sc18_hero.glb",
 }
 
+const TRACK_LOD1_GLBS := {
+	"porsche":   "res://reboot/assets/models/cars_lod/porsche_track_lod1.glb",
+	"superbird": "res://reboot/assets/models/cars_lod/superbird_track_lod1.glb",
+	"m4":        "res://reboot/assets/models/cars_lod/m4_track_lod1.glb",
+	"ferrari":   "res://reboot/assets/models/cars_lod/ferrari_track_lod1.glb",
+	"db12":      "res://reboot/assets/models/cars_lod/db12_track_lod1.glb",
+	"corvette":  "res://reboot/assets/models/cars_lod/corvette_track_lod1.glb",
+	"sc18":      "res://reboot/assets/models/cars_lod/sc18_track_lod1.glb",
+}
+
+const AI_LOD2_GLBS := {
+	"porsche":   "res://reboot/assets/models/cars_lod/porsche_ai_lod2.glb",
+	"superbird": "res://reboot/assets/models/cars_lod/superbird_ai_lod2.glb",
+	"m4":        "res://reboot/assets/models/cars_lod/m4_ai_lod2.glb",
+	"ferrari":   "res://reboot/assets/models/cars_lod/ferrari_ai_lod2.glb",
+	"db12":      "res://reboot/assets/models/cars_lod/db12_ai_lod2.glb",
+	"corvette":  "res://reboot/assets/models/cars_lod/corvette_ai_lod2.glb",
+	"sc18":      "res://reboot/assets/models/cars_lod/sc18_ai_lod2.glb",
+}
+
 const CAR_META := {
 	"porsche": {
 		"brand": "PORSCHE", "model": "911 CARRERA 4S", "cls": "S", "cls_color": Color(0.0, 0.85, 1.0),
-		"paint_shadow": Color(0.68, 0.34, 0.00), "paint_base": Color(1.00, 0.74, 0.00), "paint_crown": Color(1.00, 0.90, 0.24),
-		"metallic": 0.30, "rough": 0.16, "match_tokens": ["porsche_paint", "paint_yellow"],
+		"paint_shadow": Color(0.76, 0.44, 0.00), "paint_base": Color(1.00, 0.74, 0.00), "paint_crown": Color(1.00, 0.88, 0.16),
+		"metallic": 0.0, "rough": 0.075, "spec": 0.72, "clearcoat_rough": 0.010, "is_metallic": false,
+		"match_tokens": ["porsche_paint", "paint_yellow"],
 		"exhausts": [Vector3(-0.36, 0.28, 2.15), Vector3(0.36, 0.28, 2.15)],
 		"stat_spd": 0.76, "stat_acc": 0.78, "stat_hnd": 0.86, "stat_nit": 0.80,
 		"top_kmh": 308, "zero_100": 3.4, "hp": 443,
 	},
 	"ferrari": {
 		"brand": "FERRARI", "model": "458 SPIDER", "cls": "S+", "cls_color": Color(1.0, 0.28, 0.18),
-		"paint_shadow": Color(0.36, 0.006, 0.012), "paint_base": Color(0.84, 0.022, 0.018), "paint_crown": Color(1.00, 0.14, 0.06),
-		"metallic": 0.32, "rough": 0.15, "match_tokens": ["body_color"],
+		"paint_shadow": Color(0.46, 0.008, 0.012), "paint_base": Color(0.84, 0.020, 0.016), "paint_crown": Color(0.98, 0.08, 0.04),
+		"metallic": 0.0, "rough": 0.075, "spec": 0.72, "clearcoat_rough": 0.010, "is_metallic": false,
+		"match_tokens": ["body_color"],
 		"exhausts": [Vector3(-0.14, 0.29, 2.18), Vector3(0.14, 0.29, 2.18)],
 		"stat_spd": 0.84, "stat_acc": 0.84, "stat_hnd": 0.82, "stat_nit": 0.85,
 		"top_kmh": 320, "zero_100": 3.2, "hp": 562,
 	},
 	"db12": {
 		"brand": "ASTON MARTIN", "model": "DB12 COUPE", "cls": "GT", "cls_color": Color(0.12, 0.90, 0.56),
-		"paint_shadow": Color(0.004, 0.075, 0.052), "paint_base": Color(0.016, 0.26, 0.16), "paint_crown": Color(0.06, 0.44, 0.28),
-		"metallic": 0.72, "rough": 0.16, "match_tokens": ["paint_material"],
+		"paint_shadow": Color(0.008, 0.11, 0.075), "paint_base": Color(0.024, 0.36, 0.22), "paint_crown": Color(0.08, 0.56, 0.36),
+		"metallic": 0.70, "rough": 0.16, "spec": 0.68, "clearcoat_rough": 0.012, "is_metallic": true,
+		"match_tokens": ["paint_material"],
 		"exhausts": [Vector3(-0.56, 0.28, 2.28), Vector3(0.56, 0.28, 2.28)],
 		"stat_spd": 0.88, "stat_acc": 0.83, "stat_hnd": 0.80, "stat_nit": 0.82,
 		"top_kmh": 325, "zero_100": 3.5, "hp": 671,
 	},
 	"m4": {
 		"brand": "BMW", "model": "M4 COMPETITION", "cls": "S", "cls_color": Color(0.0, 0.85, 1.0),
-		"paint_shadow": Color(0.36, 0.40, 0.46), "paint_base": Color(0.84, 0.86, 0.90), "paint_crown": Color(0.98, 0.99, 1.00),
-		"metallic": 0.56, "rough": 0.16, "match_tokens": ["mesheszx1"],
+		"paint_shadow": Color(0.38, 0.42, 0.48), "paint_base": Color(0.84, 0.86, 0.90), "paint_crown": Color(0.98, 0.99, 1.00),
+		"metallic": 0.70, "rough": 0.16, "spec": 0.68, "clearcoat_rough": 0.012, "is_metallic": true,
+		"match_tokens": ["mesheszx1"],
 		"exhausts": [Vector3(-0.44, 0.28, 2.32), Vector3(0.44, 0.28, 2.32)],
 		"stat_spd": 0.80, "stat_acc": 0.82, "stat_hnd": 0.84, "stat_nit": 0.78,
 		"top_kmh": 290, "zero_100": 3.4, "hp": 503,
 	},
 	"corvette": {
 		"brand": "CHEVROLET", "model": "CORVETTE C8 GT3", "cls": "GT3", "cls_color": Color(1.0, 0.72, 0.10),
-		"paint_shadow": Color(0.48, 0.52, 0.58), "paint_base": Color(0.92, 0.93, 0.95), "paint_crown": Color(1.00, 1.00, 1.00),
-		"metallic": 0.26, "rough": 0.15, "match_tokens": ["main_decal", "second_decal", "wing_paint"],
+		"paint_shadow": Color(0.62, 0.65, 0.70), "paint_base": Color(0.92, 0.93, 0.95), "paint_crown": Color(0.99, 0.99, 1.00),
+		"metallic": 0.0, "rough": 0.075, "spec": 0.72, "clearcoat_rough": 0.010, "is_metallic": false,
+		"match_tokens": ["main_decal", "second_decal", "wing_paint"],
 		"exhausts": [Vector3(-0.36, 0.30, 2.26), Vector3(0.36, 0.30, 2.26)],
 		"stat_spd": 0.89, "stat_acc": 0.88, "stat_hnd": 0.90, "stat_nit": 0.86,
 		"top_kmh": 312, "zero_100": 2.9, "hp": 670,
 	},
 	"sc18": {
 		"brand": "LAMBORGHINI", "model": "SC18 ALSTON", "cls": "X", "cls_color": Color(1.0, 0.22, 0.44),
-		"paint_shadow": Color(0.06, 0.07, 0.088), "paint_base": Color(0.22, 0.24, 0.28), "paint_crown": Color(0.42, 0.45, 0.52),
-		"metallic": 0.68, "rough": 0.16, "match_tokens": ["oempaint"],
+		# Exact original car_paint_sc18_grigio.gdshader calibration (Grigio Daytona titanium clearcoat, #63 red preserved!)
+		"paint_shadow": Color(0.24, 0.26, 0.30), "paint_base": Color(0.46, 0.49, 0.54), "paint_crown": Color(0.68, 0.72, 0.78),
+		"metallic": 0.36, "rough": 0.18, "spec": 0.90, "clearcoat_rough": 0.032, "is_metallic": true,
+		"tex_boost": 1.18,
+		"match_tokens": ["oempaint"],
 		"exhausts": [Vector3(-0.30, 0.42, 2.20), Vector3(0.30, 0.42, 2.20)],
 		"stat_spd": 0.96, "stat_acc": 0.95, "stat_hnd": 0.94, "stat_nit": 0.95,
 		"top_kmh": 355, "zero_100": 2.6, "hp": 770,
 	},
 	"superbird": {
 		"brand": "PLYMOUTH", "model": "1970 SUPERBIRD", "cls": "A+", "cls_color": Color(0.22, 0.68, 1.0),
-		"paint_shadow": Color(0.008, 0.14, 0.42), "paint_base": Color(0.025, 0.38, 0.86), "paint_crown": Color(0.14, 0.58, 1.00),
-		"metallic": 0.62, "rough": 0.16, "match_tokens": ["paint_pettyblue"],
+		# Exact original car_paint_superbird_blue.gdshader Petty Blue (Corporate Blue) high-gloss enamel!
+		"paint_shadow": Color(0.022, 0.245, 0.545), "paint_base": Color(0.050, 0.515, 0.845), "paint_crown": Color(0.155, 0.680, 0.955),
+		"metallic": 0.06, "rough": 0.08, "spec": 0.94, "clearcoat_rough": 0.025, "is_metallic": false,
+		"match_tokens": ["paint_pettyblue"],
 		"exhausts": [Vector3(-0.48, 0.26, 2.62), Vector3(0.48, 0.26, 2.62)],
 		"stat_spd": 0.83, "stat_acc": 0.72, "stat_hnd": 0.66, "stat_nit": 0.76,
 		"top_kmh": 310, "zero_100": 4.2, "hp": 425,
@@ -82,7 +112,7 @@ var credits: int = 25000
 var quality_tier: String = "medium" # "low", "medium", "ultra"
 var auto_gas_default: bool = true
 var control_mode: String = "wheel"  # "wheel" or "arrows"
-var vsync_enabled: bool = false
+var vsync_enabled: bool = true
 
 var _paint_shader: Shader = null
 var _scene_cache: Dictionary = {}
@@ -135,8 +165,16 @@ func get_contact_ao_texture() -> ImageTexture:
 	return _ao_tex
 
 
+func evict_other_cars(keep_car_id: String) -> void:
+	var keep_path := str(HERO_GLBS.get(keep_car_id, ""))
+	for k in _scene_cache.keys():
+		if str(k) != keep_path:
+			_scene_cache.erase(k)
+
+
 func make_car_paint_material(car_id: String, src_tex: Texture2D = null) -> ShaderMaterial:
 	var meta := get_car_meta(car_id)
+	var is_met := bool(meta.get("is_metallic", false))
 	var sm := ShaderMaterial.new()
 	sm.shader = _paint_shader
 	sm.set_shader_parameter("shadow_color", meta["paint_shadow"])
@@ -144,9 +182,11 @@ func make_car_paint_material(car_id: String, src_tex: Texture2D = null) -> Shade
 	sm.set_shader_parameter("highlight_color", meta["paint_crown"])
 	sm.set_shader_parameter("metallic_base", float(meta["metallic"]))
 	sm.set_shader_parameter("paint_roughness", float(meta["rough"]))
-	sm.set_shader_parameter("flake_strength", 0.014 if float(meta["metallic"]) > 0.45 else 0.0)
+	sm.set_shader_parameter("spec_val", float(meta.get("spec", 0.55)))
+	sm.set_shader_parameter("flake_strength", 0.018 if is_met else 0.0)
 	sm.set_shader_parameter("clearcoat_val", 1.0)
-	sm.set_shader_parameter("clearcoat_rough", 0.015)
+	sm.set_shader_parameter("clearcoat_rough", maxf(0.035, float(meta.get("clearcoat_rough", 0.035))))
+	sm.set_shader_parameter("tex_boost", float(meta.get("tex_boost", 1.0)))
 	if src_tex != null:
 		sm.set_shader_parameter("has_albedo_tex", 1.0)
 		sm.set_shader_parameter("albedo_tex", src_tex)
@@ -172,6 +212,18 @@ func upgrade_car_material(car_id: String, mi: MeshInstance3D, s: int, sm: Standa
 	# Keep badges/crests/plates/decals with their exact artwork intact
 	if "plate" in mn and "led" not in mn:
 		return sm
+	if "ai_wheel_vcol" in mn:
+		var wm := sm.duplicate() as StandardMaterial3D
+		wm.vertex_color_use_as_albedo = true
+		wm.metallic = 0.28
+		wm.roughness = 0.48
+		return wm
+	if "wheel1a" in mn and has_tex:
+		var wa := sm.duplicate() as StandardMaterial3D
+		wa.metallic = 0.16
+		wa.roughness = 0.46
+		wa.metallic_specular = 0.45
+		return wa
 	if "crest" in mn or "badge" in mn or "logo" in mn or "emblem" in mn or "wheel_cap" in mn or "livery" in mn:
 		if has_tex:
 			return sm
@@ -218,37 +270,64 @@ func upgrade_car_material(car_id: String, mi: MeshInstance3D, s: int, sm: Standa
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		return rg
 
-	# 2C. Mirror-Dark Obsidian Cabin Glass (ZERO depth z-fighting, crisp HDR studio reflections!)
+	# 2C. Mirror-Dark Obsidian Cabin Glass (ZERO depth z-fighting & ZERO HDR firefly speckles!)
 	if ("glass" in mn or "window" in mn or "windshield" in mn) and "light" not in mn and "orange_glass" not in mn:
 		var gm := sm.duplicate() as StandardMaterial3D
 		gm.albedo_color = Color(0.018, 0.026, 0.038, 0.86)
 		gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		gm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 		gm.cull_mode = BaseMaterial3D.CULL_BACK
-		gm.metallic = 0.15
-		gm.roughness = 0.02
+		gm.metallic = 0.12
+		gm.roughness = 0.08
 		gm.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
 		gm.clearcoat_enabled = true
-		gm.clearcoat = 1.0
-		gm.clearcoat_roughness = 0.01
-		gm.metallic_specular = 1.0
+		gm.clearcoat = 0.88
+		gm.clearcoat_roughness = 0.065
+		gm.metallic_specular = 0.90
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		return gm
 
-	# 3. ALIVE Glowing Taillight Blades (solid emitters ONLY — vivid ruby-red HDR emission!)
+	# BMW M4 outer headlight housing (keep smoked projector glass instead of blinding solid white slab!)
+	if "headlight51" in mn:
+		var mh := sm.duplicate() as StandardMaterial3D
+		mh.albedo_color = Color(0.08, 0.10, 0.14)
+		mh.metallic = 0.70
+		mh.roughness = 0.10
+		mh.emission_enabled = false
+		mh.clearcoat_enabled = true
+		mh.clearcoat = 1.0
+		mh.clearcoat_roughness = 0.03
+		return mh
+
+	# 3. ALIVE Glowing Taillight Blades (solid emitters ONLY — rich crimson ruby-red, zero AgX coral shift!)
 	if "ruby" in mn or "taillight_led" in mn or "redlight" in mn or "lightbar" in mn:
 		var lm := sm.duplicate() as StandardMaterial3D
-		lm.albedo_color = Color(0.82, 0.02, 0.02)
+		if has_tex and "lightbar" in mn:
+			# Preserve Porsche textured lightbar + dark center PORSCHE badge housing!
+			lm.albedo_color = Color(0.88, 0.88, 0.88)
+			lm.roughness = 0.06
+			lm.clearcoat_enabled = true
+			lm.clearcoat = 1.0
+			lm.clearcoat_roughness = 0.02
+			lm.emission_enabled = true
+			lm.emission_texture = sm.albedo_texture
+			lm.emission = Color(1.0, 0.08, 0.06)
+			lm.emission_energy_multiplier = 1.25
+			return lm
+		lm.albedo_color = Color(0.36, 0.004, 0.006)
 		lm.roughness = 0.06
+		lm.clearcoat_enabled = true
+		lm.clearcoat = 1.0
+		lm.clearcoat_roughness = 0.02
 		lm.emission_enabled = true
-		lm.emission = Color(1.0, 0.06, 0.04)
-		lm.emission_energy_multiplier = 3.6
+		lm.emission = Color(0.95, 0.012, 0.010)
+		lm.emission_energy_multiplier = 1.25
 		return lm
 
 	# 4B. Textured combined LightA atlases (DB12/SC18): preserve exact artwork & avoid pink/salmon emissive bleed!
 	if "lighta" in mn:
 		var la := sm.duplicate() as StandardMaterial3D
-		la.emission_enabled = false if car_id == "db12" else la.emission_enabled
+		la.emission_enabled = false if (car_id == "db12") else la.emission_enabled
 		if la.emission_enabled:
 			la.emission_energy_multiplier = 1.65
 		la.albedo_color = Color(0.88, 0.92, 0.98) if car_id == "db12" else la.albedo_color
@@ -258,14 +337,14 @@ func upgrade_car_material(car_id: String, mi: MeshInstance3D, s: int, sm: Standa
 		la.clearcoat_roughness = 0.02
 		return la
 
-	# 4. ALIVE Glowing Headlights & DRLs (crisp cool-white / ice-blue HDR glow!)
+	# 4. ALIVE Glowing Headlights & DRLs (crisp cool-white / ice-blue HDR glow — gentle 1.9x so zero blowout!)
 	if ("headlight" in mn and "glass" not in mn) or "drl" in mn or "led" in mn or "plate_led" in mn or ("light" in mn and "glass" not in mn and "tail" not in mn and "interior" not in mn and "lighta" not in mn):
 		var hm := sm.duplicate() as StandardMaterial3D
 		hm.albedo_color = Color(0.92, 0.96, 1.0)
-		hm.roughness = 0.05
+		hm.roughness = 0.06
 		hm.emission_enabled = true
 		hm.emission = Color(0.88, 0.95, 1.0)
-		hm.emission_energy_multiplier = 3.2
+		hm.emission_energy_multiplier = 1.95
 		return hm
 
 	# 5. Deep Matte Rubber Tires (dramatic matte-vs-gloss contrast right beside bright alloy rims!)
@@ -295,8 +374,8 @@ func upgrade_car_material(car_id: String, mi: MeshInstance3D, s: int, sm: Standa
 		dm.roughness = 0.28
 		return dm
 
-	# 7. Bright Machined Alloy Rims, Chrome & Exhaust Tips (gleam brightly inside wheel wells!)
-	if "rim" in mn or "wheel" in mn or "alloy" in mn or "chrome" in mn or "exhaust" in mn or "argent" in mn or "niquel" in mn or "alum" in mn or "bowl" in mn:
+	# 7. Bright Machined Alloy Rims, Chrome & Exhaust Tips (NEVER match "trim" containing "rim"!)
+	if ("rim" in mn and "trim" not in mn) or "wheel" in mn or "alloy" in mn or "chrome" in mn or "exhaust" in mn or "argent" in mn or "niquel" in mn or "alum" in mn or "bowl" in mn:
 		var rm := sm.duplicate() as StandardMaterial3D
 		if not has_tex:
 			rm.albedo_color = Color(0.78, 0.81, 0.85)
@@ -305,12 +384,12 @@ func upgrade_car_material(car_id: String, mi: MeshInstance3D, s: int, sm: Standa
 		return rm
 
 	# 8. Satin-Dark Carbon Fiber, Grilles, Diffusers & Trim (clean relief, zero flat black voids!)
-	if "carbon" in mn or "grill" in mn or "diffuser" in mn or "trim" in mn or "plastic" in mn or "plas" in mn or "vinyl" in mn or "bezel" in mn or "frame" in mn:
+	if "carbon" in mn or "grill" in mn or "diffuser" in mn or "trim" in mn or "plastic" in mn or "plas" in mn or "vinyl" in mn or "bezel" in mn or "frame" in mn or "black" in mn:
 		var fm := sm.duplicate() as StandardMaterial3D
 		if not has_tex:
-			fm.albedo_color = Color(0.06, 0.065, 0.075)
-		fm.metallic = 0.15
-		fm.roughness = 0.34
+			fm.albedo_color = Color(0.055, 0.060, 0.068)
+		fm.metallic = 0.16
+		fm.roughness = 0.32
 		return fm
 
 	return sm
@@ -318,6 +397,20 @@ func upgrade_car_material(car_id: String, mi: MeshInstance3D, s: int, sm: Standa
 
 func instantiate_hero_car(car_id: String, batch_draw_calls: bool = true, cast_shadows: bool = true) -> Node3D:
 	var path := str(HERO_GLBS.get(car_id, HERO_GLBS["porsche"]))
+	return _instantiate_car_from_path(car_id, path, batch_draw_calls, cast_shadows)
+
+
+func instantiate_track_car(car_id: String, is_ai: bool = false, cast_shadows: bool = false) -> Node3D:
+	var map: Dictionary = AI_LOD2_GLBS if is_ai else TRACK_LOD1_GLBS
+	var lod_path := str(map.get(car_id, ""))
+	if lod_path != "" and ResourceLoader.exists(lod_path):
+		# Track LOD GLBs are already consolidated into 5 clean nodes (Body + 4 Wheels) in Blender!
+		return _instantiate_car_from_path(car_id, lod_path, false, cast_shadows)
+	# Graceful fallback to untouched Hero GLB only if LOD file is missing
+	return instantiate_hero_car(car_id, true, cast_shadows)
+
+
+func _instantiate_car_from_path(car_id: String, path: String, batch_draw_calls: bool = true, cast_shadows: bool = true) -> Node3D:
 	var sc: PackedScene
 	if _scene_cache.has(path):
 		sc = _scene_cache[path]

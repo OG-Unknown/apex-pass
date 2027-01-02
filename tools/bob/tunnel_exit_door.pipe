@@ -1,0 +1,17 @@
+# Bob v2.0 — Recessed Highway Tunnel Emergency Exit Door (faces +Y in Bob -> inward into tunnel)
+_frame    = box(1.52, 0.30, 2.46, z0=0.0) | bevel(vertical, 0.04, segs=1)
+_niche    = box(1.16, 0.26, 2.12, z0=0.08) | move(0, 0.12, 0)
+_door     = box(1.12, 0.12, 2.08, z0=0.09) | move(0, -0.02, 0)
+_bar      = box(0.84, 0.07, 0.06) | move(0, 0.10, 1.02)
+_brk      = box(0.08, 0.12, 0.10) | move(0, 0.06, 1.02)
+_sign_box = box(0.76, 0.18, 0.28) | bevel(vertical, 0.02, segs=1) | move(0, 0.10, 2.58)
+_hinge    = cyl(0.028, 0.18, segs=8) | move(-0.54, 0.05, 0)
+
+exit_door = _frame
+ | cut(_niche)
+ | add(_door)
+ | add(_bar)
+ | add(_brk, at=[(-0.36, 0, 0), (0.36, 0, 0)])
+ | add(_sign_box)
+ | add(_hinge, at=[(0, 0, 0.50), (0, 0, 1.75)])
+ | mat("steel", color=(0.20, 0.23, 0.26), metallic=0.65, roughness=0.44)

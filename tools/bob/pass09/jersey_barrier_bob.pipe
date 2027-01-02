@@ -1,0 +1,17 @@
+# Bob v2.0 — Beveled F-Shape Precast Concrete Jersey Barrier (Y-len 4.8m, Z-up, m)
+_prof = [
+    (-0.34, -0.05),
+    ( 0.34, -0.05),
+    ( 0.34,  0.14),
+    ( 0.19,  0.34),
+    ( 0.11,  0.92),
+    (-0.11,  0.92),
+    (-0.19,  0.34),
+    (-0.34,  0.14),
+]
+_body = extrude2d(_prof, -2.40, 2.40) | rot(90, 0, 0) | bevel(top_rim, 0.02, segs=1)
+_slot = box(0.76, 0.42, 0.14, z0=-0.06)
+
+jersey_barrier = _body
+ | cut(_slot, at=[(0, -1.35, 0), (0, 1.35, 0)])
+ | mat("concrete", color=(0.76, 0.74, 0.70), roughness=0.88)

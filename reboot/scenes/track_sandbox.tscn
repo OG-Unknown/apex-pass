@@ -1,41 +1,39 @@
-[gd_scene load_steps=9 format=3]
+[gd_scene load_steps=8 format=3]
 
 [ext_resource type="Script" path="res://reboot/scripts/track_sandbox.gd" id="1_tsb"]
 [ext_resource type="PackedScene" path="res://reboot/scenes/player_car.tscn" id="2_pcar"]
 [ext_resource type="PackedScene" path="res://reboot/scenes/sandbox_hud.tscn" id="3_shud"]
-[ext_resource type="Shader" path="res://shaders/sky_v11.gdshader" id="4_skysh"]
-[ext_resource type="Texture2D" path="res://assets/textures_a8/sky_alps_golden_eq.jpg" id="5_skytex"]
+[ext_resource type="Texture2D" path="res://reboot/assets/hdri/puresky_sunlit.hdr" id="4_puresky"]
 
-[sub_resource type="ShaderMaterial" id="SkyMat_golden"]
-shader = ExtResource("4_skysh")
-shader_parameter/sky_tex = ExtResource("5_skytex")
-shader_parameter/sun_dir = Vector3(0.46, 0.24, -0.85)
-shader_parameter/base_energy = 1.15
-shader_parameter/hdr_sun_boost = 2.4
-shader_parameter/contrast_pow = 1.04
+[sub_resource type="PanoramaSkyMaterial" id="SkyMat_pure"]
+panorama = ExtResource("4_puresky")
+energy_multiplier = 1.0
 
-[sub_resource type="Sky" id="Sky_golden"]
-sky_material = SubResource("SkyMat_golden")
+[sub_resource type="Sky" id="Sky_pure"]
+sky_material = SubResource("SkyMat_pure")
+radiance_size = 3
 
 [sub_resource type="Environment" id="Env_track"]
 background_mode = 2
-sky = SubResource("Sky_golden")
+background_energy_multiplier = 1.15
+sky = SubResource("Sky_pure")
 ambient_light_source = 3
-ambient_light_color = Color(0.58, 0.64, 0.76, 1)
-ambient_light_energy = 0.62
+ambient_light_energy = 0.55
 reflected_light_source = 2
 tonemap_mode = 4
 tonemap_exposure = 1.02
+tonemap_white = 4.4
 glow_enabled = true
 glow_normalized = true
-glow_intensity = 0.42
+glow_intensity = 0.36
 glow_strength = 0.72
-glow_bloom = 0.14
-glow_hdr_threshold = 1.2
-fog_enabled = true
-fog_light_color = Color(0.68, 0.66, 0.68, 1)
-fog_density = 0.00085
-fog_sky_affect = 0.45
+glow_bloom = 0.12
+glow_hdr_threshold = 1.25
+fog_enabled = false
+adjustment_enabled = true
+adjustment_brightness = 1.0
+adjustment_contrast = 1.12
+adjustment_saturation = 1.16
 
 [node name="TrackSandbox" type="Node3D"]
 script = ExtResource("1_tsb")
@@ -44,22 +42,22 @@ script = ExtResource("1_tsb")
 environment = SubResource("Env_track")
 
 [node name="SunLight" type="DirectionalLight3D" parent="."]
-transform = Transform3D(0.887011, -0.110622, 0.448288, 0, 0.970864, 0.239632, -0.461749, -0.212556, 0.861167, 0, 20, 0)
-light_color = Color(1, 0.90, 0.76, 1)
+transform = Transform3D(0.826058, -0.418403, -0.377581, 0, 0.670052, -0.742314, 0.563585, 0.613194, 0.553502, 0, 20, 0)
+light_color = Color(1, 0.91, 0.74, 1)
 light_energy = 2.15
 shadow_enabled = true
 shadow_bias = 0.03
 shadow_normal_bias = 0.85
-shadow_opacity = 0.72
+shadow_opacity = 0.68
 shadow_blur = 1.45
 directional_shadow_mode = 0
-directional_shadow_max_distance = 24.0
+directional_shadow_max_distance = 12.0
 
 [node name="PlayerCar" parent="." instance=ExtResource("2_pcar")]
 
 [node name="ChaseCamera" type="Camera3D" parent="."]
 current = true
-fov = 56.0
+fov = 54.0
 near = 0.15
 far = 1600.0
 

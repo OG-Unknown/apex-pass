@@ -1,0 +1,13 @@
+# Bob v2.0 — Tapered Galvanized Cobra-Head Highway Streetlamp (+X overhang, Z-up, m)
+_footing = polygon(8, 0.34, 0.85, z0=-0.35) | bevel(top_rim, 0.04, segs=1)
+_plate   = box(0.42, 0.42, 0.08, z0=0.46)
+_shaft   = cone(0.125, 0.070, 6.85, segs=8, z0=0.50)
+_arm     = tube([(0.0, 0.0, 7.20), (0.32, 0.0, 7.62), (0.98, 0.0, 7.82), (1.72, 0.0, 7.88)], r=[0.068, 0.058, 0.048, 0.042])
+_head    = box(0.76, 0.36, 0.16) | bevel(top_rim, 0.05, segs=1) | move(1.96, 0.0, 7.88)
+
+highway_lamp = _footing
+ | add(_plate)
+ | add(_shaft)
+ | add(_arm)
+ | add(_head)
+ | mat("steel", color=(0.38, 0.40, 0.43), metallic=0.76, roughness=0.38)

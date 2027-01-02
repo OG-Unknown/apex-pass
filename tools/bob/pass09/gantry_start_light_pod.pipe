@@ -1,0 +1,11 @@
+# Bob v2.0 — Hooded Cylindrical FIA Start Light Pod (faces -Y, Z-up, m)
+_housing = box(0.68, 0.44, 1.04) | bevel(vertical, 0.08, segs=1)
+_visor   = pipe(0.24, 0.19, 0.26, segs=12) | rot(90, 0, 0) | cut(box(0.56, 0.34, 0.30) | move(0, 0, -0.18))
+_collar  = pipe(0.23, 0.16, 0.10, segs=12) | rot(90, 0, 0)
+_mount   = box(0.24, 0.26, 0.32, z0=0.46)
+
+start_light_pod = _housing
+ | add(_visor, at=[(0, -0.28, -0.24), (0, -0.28, 0.24)])
+ | add(_collar, at=[(0, -0.20, -0.24), (0, -0.20, 0.24)])
+ | add(_mount)
+ | mat("steel", color=(0.16, 0.17, 0.20), metallic=0.72, roughness=0.40)

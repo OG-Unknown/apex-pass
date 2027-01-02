@@ -3,9 +3,11 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bawp8emipee7s"
-path="res://.godot/imported/corvette_c8_hero_Image_7.png-03e08c3e985c62899ced28808c245e2e.ctex"
+path.s3tc="res://.godot/imported/corvette_c8_hero_Image_7.png-03e08c3e985c62899ced28808c245e2e.s3tc.ctex"
+path.etc2="res://.godot/imported/corvette_c8_hero_Image_7.png-03e08c3e985c62899ced28808c245e2e.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "4117971af9fa0f94462b1f4d1af50849"
@@ -14,11 +16,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models_corvette/corvette_c8_hero_Image_7.png"
-dest_files=["res://.godot/imported/corvette_c8_hero_Image_7.png-03e08c3e985c62899ced28808c245e2e.ctex"]
+dest_files=["res://.godot/imported/corvette_c8_hero_Image_7.png-03e08c3e985c62899ced28808c245e2e.s3tc.ctex", "res://.godot/imported/corvette_c8_hero_Image_7.png-03e08c3e985c62899ced28808c245e2e.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/high_quality_mode=0
 compress/lossy_quality=0.7
