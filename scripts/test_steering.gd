@@ -130,11 +130,19 @@ func _assert_cond(ok: bool, msg: String) -> void:
 		failures.append(msg)
 
 
+var _started := false
+
+
 func _process(_delta: float) -> bool:
 	tick += 1
-	if tick < 2:
+	if tick < 2 or _started:
 		return false
+	_started = true
+	_run_tests()
+	return false
 
+
+func _run_tests() -> void:
 	print("=== STEERING & SCENE AUDIT (%s) ===" % check_mode)
 	var tc = main_node.get("touch_controls")
 	_count_scene_meshes()
@@ -270,7 +278,65 @@ func _process(_delta: float) -> bool:
 		print("TEST 11 (Tap-Screen L/R): left=%.3f right=%.3f" % [d_lat_tl, d_lat_tr])
 		_assert_cond(d_lat_tl < -1.0 and d_lat_tr > 1.0, "Tap-to-Steer screen halves steer L/R (%.3f / %.3f)" % [d_lat_tl, d_lat_tr])
 
+		# TEST 12: emulate_mouse_from_touch MUST be true so Godot UI Buttons work on Android touchscreens!
+		var emu_on := bool(ProjectSettings.get_setting("input_devices/pointing/emulate_mouse_from_touch"))
+		print("TEST 12 (emulate_mouse_from_touch setting): %s" % emu_on)
+		_assert_cond(emu_on, "ProjectSettings emulate_mouse_from_touch is true for Android UI buttons")
+
+		# TEST 13: Emulated mouse event with STALE _last_touch_msec must STILL be ignored by mobile_controls!
+		_reset_straight(true, "arrows")
+		tc.set("_last_touch_msec", -99999)
+		var emu_ev := InputEventMouseButton.new()
+		emu_ev.button_index = MOUSE_BUTTON_LEFT
+		emu_ev.device = InputEvent.DEVICE_ID_EMULATION
+		emu_ev.position = tc.get("auto_btn").get_global_rect().get_center()
+		emu_ev.pressed = true
+		tc.call("_input", emu_ev)
+		emu_ev.pressed = false
+		tc.call("_input", emu_ev)
+		var ag_stale := bool(tc.get("auto_gas_enabled"))
+		print("TEST 13 (DEVICE_ID_EMULATION ignored w/ stale touch): auto_gas=%s" % ag_stale)
+		_assert_cond(ag_stale, "mobile_controls ignores DEVICE_ID_EMULATION mouse clicks (auto_gas stays true)")
+
+		# TEST 14: Real Viewport.push_input() click on gt_menu PLAY, GARAGE, OPTIONS buttons!
+		var menu = main_node.get("gt_menu")
+		if menu != null:
+			menu.call("open_menu", "home")
+			await process_frame
+			await process_frame
+			var play_btn: Button = null
+			var stack_m: Array = [menu]
+			while not stack_m.is_empty():
+				var cur: Node = stack_m.pop_back()
+				if cur is Button and "PLAY" in (cur as Button).text:
+					play_btn = cur as Button
+				for ch in cur.get_children():
+					stack_m.append(ch)
+			var found_play := play_btn != null
+			var menu_clicked := false
+			if found_play:
+				var ppos := play_btn.get_global_rect().get_center()
+				var dn := InputEventMouseButton.new()
+				dn.button_index = MOUSE_BUTTON_LEFT
+				dn.device = InputEvent.DEVICE_ID_EMULATION
+				dn.position = ppos
+				dn.global_position = ppos
+				dn.pressed = true
+				root.push_input(dn, true)
+				await process_frame
+				var up := InputEventMouseButton.new()
+				up.button_index = MOUSE_BUTTON_LEFT
+				up.device = InputEvent.DEVICE_ID_EMULATION
+				up.position = ppos
+				up.global_position = ppos
+				up.pressed = false
+				root.push_input(up, true)
+				await process_frame
+				menu_clicked = (str(menu.get("active_screen")) == "events")
+			print("TEST 14 (gt_menu PLAY emulated touch): found=%s screen=%s" % [found_play, str(menu.get("active_screen"))])
+			_assert_cond(menu_clicked, "gt_menu PLAY button opens events screen via emulated touch")
+
 	print("=== STEERING RESULT: %d FAILURES ===" % failures.size())
 	for f in failures:
 		print("  FAILURE: ", f)
-	return true
+	quit(0 if failures.is_empty() else 1)

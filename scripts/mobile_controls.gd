@@ -512,13 +512,13 @@ func _input(event: InputEvent) -> void:
 		_last_touch_msec = now
 		_handle_drag(event.index, event.position)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		# Deduplicate OS/Godot emulated mouse clicks immediately following a real touch event!
-		if now - _last_touch_msec < 260:
+		# Ignore Godot's touch-to-mouse emulated events AND OS mouse echoes right after real touch!
+		if event.device == InputEvent.DEVICE_ID_EMULATION or now - _last_touch_msec < 260:
 			return
 		if event.pressed: _handle_press(-1, event.position)
 		else: _handle_release(-1)
 	elif event is InputEventMouseMotion:
-		if now - _last_touch_msec < 260:
+		if event.device == InputEvent.DEVICE_ID_EMULATION or now - _last_touch_msec < 260:
 			return
 		_handle_drag(-1, event.position)
 
