@@ -75,14 +75,21 @@ func _make_batched_material(src: Material, accent: Color) -> StandardMaterial3D:
 	if src is StandardMaterial3D:
 		var mat := (src as StandardMaterial3D).duplicate() as StandardMaterial3D
 		var nm := mat.resource_name.to_lower()
+		mat.clearcoat_enabled = false
 		if "glass" in nm or "window" in nm:
-			mat.roughness = 0.05
-			mat.clearcoat_enabled = true; mat.clearcoat = 0.85
+			mat.roughness = 0.06
+			mat.metallic = 0.45
+			mat.metallic_specular = 0.92
 		elif "paint" in nm or "main_decal" in nm or "body" in nm:
 			mat.roughness = 0.14
-			mat.clearcoat_enabled = true; mat.clearcoat = 0.92
+			mat.metallic = 0.36
+			mat.metallic_specular = 0.95
 			if "porsche" in nm:
 				mat.albedo_color = accent
+		elif "taillight" in nm or "tail" in nm:
+			mat.emission_enabled = true
+			mat.emission = Color(1.0, 0.10, 0.08)
+			mat.emission_energy_multiplier = 1.6
 		return mat
 	var fb := StandardMaterial3D.new()
 	fb.albedo_color = Color(0.18, 0.20, 0.22)

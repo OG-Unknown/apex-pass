@@ -170,6 +170,8 @@ func _ready() -> void:
 	showcase_cli_mode = cli_car_set
 	if not cli_car_set:
 		active_car = gt_profile.active_car
+	else:
+		gt_profile.active_car = active_car
 	# Honor saved quality tier BEFORE building world meshes so LOW/MEDIUM never waste VRAM on Ultra flora!
 	if OS.has_feature("mobile"):
 		mobile_4gb_mode = true
@@ -357,45 +359,42 @@ func _tex_path(ultra: String, mob: String) -> String:
 func _setup_environment() -> void:
 	var sky_mat := ShaderMaterial.new()
 	sky_mat.shader = load("res://shaders/sky_v11.gdshader")
-	sky_mat.set_shader_parameter("sky_tex", load(_tex_path("res://assets/textures_a8/sky_alps_golden_eq.jpg", "res://assets/textures_a8/sky_alps_golden_eq_m.jpg")))
+	var sky_p := "res://assets/textures_a8/sky_alps_golden_eq_m.jpg" if (gt_profile != null and gt_profile.quality_tier == "low") else "res://assets/textures_a8/sky_alps_golden_eq.jpg"
+	sky_mat.set_shader_parameter("sky_tex", load(sky_p))
 	sky_mat.set_shader_parameter("sun_dir", env_sun_dir)
-	sky_mat.set_shader_parameter("base_energy", 1.02)
-	sky_mat.set_shader_parameter("hdr_sun_boost", 1.8 if mobile_4gb_mode else 2.2)
+	sky_mat.set_shader_parameter("base_energy", 1.24)
+	sky_mat.set_shader_parameter("hdr_sun_boost", 2.1 if mobile_4gb_mode else 2.6)
 
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
-	sky.radiance_size = Sky.RADIANCE_SIZE_512
+	sky.radiance_size = Sky.RADIANCE_SIZE_256 if mobile_4gb_mode else Sky.RADIANCE_SIZE_512
 
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.sky_rotation = Vector3(0.0, deg_to_rad(-14.0), 0.0)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.88
-	env.ambient_light_energy = 0.78 if mobile_4gb_mode else 0.74
+	env.ambient_light_sky_contribution = 0.90
+	env.ambient_light_energy = 0.62 if mobile_4gb_mode else 0.66
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 
-	env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	env.tonemap_exposure = 0.99 if mobile_4gb_mode else 0.98
-	env.tonemap_white = 3.10 if mobile_4gb_mode else 3.10
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 0.94 if mobile_4gb_mode else 0.96
+	env.tonemap_white = 4.80
 
 	if mobile_4gb_mode or RenderingServer.get_current_rendering_method() != "forward_plus":
 		env.ssr_enabled = false
 		env.ssao_enabled = false
 		env.ssil_enabled = false
 		env.volumetric_fog_enabled = false
-		env.glow_enabled = (gt_profile == null or gt_profile.quality_tier != "low")
-		env.glow_intensity = 0.28
-		env.glow_strength = 0.60
-		env.glow_bloom = 0.06
-		env.glow_hdr_threshold = 1.06
+		env.glow_enabled = false
 		env.fog_enabled = true
-		env.fog_light_color = Color(0.58, 0.66, 0.80)
-		env.fog_light_energy = 0.78
-		env.fog_sun_scatter = 0.30
-		env.fog_density = 0.00020
-		env.fog_aerial_perspective = 0.16
-		env.fog_sky_affect = 0.03
+		env.fog_light_color = Color(0.46, 0.64, 0.88)
+		env.fog_light_energy = 0.88
+		env.fog_sun_scatter = 0.36
+		env.fog_density = 0.00018
+		env.fog_aerial_perspective = 0.14
+		env.fog_sky_affect = 0.02
 	else:
 		env.ssr_enabled = false
 		env.ssao_enabled = true
@@ -425,20 +424,20 @@ func _setup_environment() -> void:
 
 	var sun := DirectionalLight3D.new()
 	sun_light = sun
-	sun.light_color = Color(1.0, 0.89, 0.72)
-	sun.light_energy = 1.72 if mobile_4gb_mode else 1.80
+	sun.light_color = Color(1.0, 0.90, 0.70)
+	sun.light_energy = 1.56 if mobile_4gb_mode else 1.72
 	sun.shadow_enabled = true
 	sun.shadow_bias = 0.06 if mobile_4gb_mode else 0.05
 	sun.shadow_normal_bias = 1.9 if mobile_4gb_mode else 1.8
-	sun.shadow_blur = 1.35
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if mobile_4gb_mode else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 115.0 if mobile_4gb_mode else 140.0
+	sun.shadow_blur = 1.0 if mobile_4gb_mode else 1.35
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL if mobile_4gb_mode else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 52.0 if mobile_4gb_mode else 140.0
 	sun.look_at_from_position(env_sun_dir * 120.0, Vector3.ZERO, Vector3.UP)
 	add_child(sun)
 
 	var fill := DirectionalLight3D.new()
-	fill.light_color = Color(0.58, 0.76, 1.0)
-	fill.light_energy = 0.58 if mobile_4gb_mode else 0.62
+	fill.light_color = Color(0.46, 0.70, 1.0)
+	fill.light_energy = 0.44 if mobile_4gb_mode else 0.48
 	fill.shadow_enabled = false
 	fill.look_at_from_position(Vector3(-60.0, 62.0, 60.0), Vector3.ZERO, Vector3.UP)
 	add_child(fill)
@@ -575,8 +574,8 @@ func _build_alpine_massifs() -> void:
 	var rock_nrm = load(_tex_path("res://assets/textures_v10/mossy_rock_nor_gl.jpg", "res://assets/textures_mobile/mossy_rock_nor_gl.jpg"))
 
 	var layers := [
-		{"name": "FoothillRange", "foothill": 1.0, "r_in": 480.0, "r_out": 940.0, "h_base": 24.0, "h_peak": 155.0, "rings": 26 if mobile_4gb_mode else 30, "segs": 180 if mobile_4gb_mode else 220},
-		{"name": "HighMassifs", "foothill": 0.0, "r_in": 760.0, "r_out": 1580.0, "h_base": 68.0, "h_peak": 460.0, "rings": 34 if mobile_4gb_mode else 46, "segs": 220 if mobile_4gb_mode else 280},
+		{"name": "FoothillRange", "foothill": 1.0, "r_in": 480.0, "r_out": 940.0, "h_base": 32.0, "h_peak": 195.0, "rings": 18 if mobile_4gb_mode else 28, "segs": 140 if mobile_4gb_mode else 220},
+		{"name": "HighMassifs", "foothill": 0.0, "r_in": 690.0, "r_out": 1480.0, "h_base": 95.0, "h_peak": 560.0, "rings": 26 if mobile_4gb_mode else 44, "segs": 180 if mobile_4gb_mode else 280},
 	]
 	for cfg in layers:
 		var mmat := ShaderMaterial.new()
@@ -769,7 +768,7 @@ func _build_terrain() -> void:
 
 	var mi := MeshInstance3D.new(); mi.name = "TrackTerrain"; mi.mesh = st.commit(); mi.material_override = tmat
 	mi.layers = 2  # Excluded from planar mirror camera!
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if mobile_4gb_mode else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(mi)
 
 
@@ -854,8 +853,8 @@ func _build_left_stone_curb() -> void:
 		var base := track_center(s) + track_right(s) * -(hw + 0.56) + Vector3.UP * (0.16 if not is_pad else -20.0)
 		pmm.set_instance_transform(i, Transform3D(b, base + Vector3.UP * 0.32))
 		rmm.set_instance_transform(i, Transform3D(b, base + Vector3.UP * 0.54))
-	var pmmi := MultiMeshInstance3D.new(); pmmi.name = "LeftCurbPosts"; pmmi.multimesh = pmm; pmmi.material_override = post_mat; add_child(pmmi)
-	var rmmi := MultiMeshInstance3D.new(); rmmi.name = "LeftCurbReflectors"; rmmi.multimesh = rmm; rmmi.material_override = ref_mat; add_child(rmmi)
+	var pmmi := MultiMeshInstance3D.new(); pmmi.name = "LeftCurbPosts"; pmmi.multimesh = pmm; pmmi.material_override = post_mat; pmmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(pmmi)
+	var rmmi := MultiMeshInstance3D.new(); rmmi.name = "LeftCurbReflectors"; rmmi.multimesh = rmm; rmmi.material_override = ref_mat; rmmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(rmmi)
 
 
 func _build_roadside_stream() -> void:
@@ -897,7 +896,7 @@ func _build_guardrail() -> void:
 	rail_mat.metallic = 0.76; rail_mat.roughness = 0.34
 	rail_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var rail_mi := MeshInstance3D.new(); rail_mi.name = "RightGuardrail"; rail_mi.mesh = st.commit(); rail_mi.material_override = rail_mat
-	rail_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	rail_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if mobile_4gb_mode else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(rail_mi)
 
 	var post_box := BoxMesh.new(); post_box.size = Vector3(0.14, 1.02, 0.14)
@@ -918,8 +917,8 @@ func _build_guardrail() -> void:
 		if i % 3 == 0 and (i / 3) < rmm.instance_count:
 			var rp := track_center(s) + r * (rail_lat - 0.065) + Vector3.UP * (_terrain_height_offset(s, rail_lat) + 0.59)
 			rmm.set_instance_transform(i / 3, Transform3D(Basis.looking_at(f, Vector3.UP), rp))
-	var mmi := MultiMeshInstance3D.new(); mmi.name = "RightGuardrailPosts"; mmi.multimesh = mm; mmi.material_override = post_mat; add_child(mmi)
-	var rmmi := MultiMeshInstance3D.new(); rmmi.name = "RightGuardrailReflectors"; rmmi.multimesh = rmm; rmmi.material_override = rmat; add_child(rmmi)
+	var mmi := MultiMeshInstance3D.new(); mmi.name = "RightGuardrailPosts"; mmi.multimesh = mm; mmi.material_override = post_mat; mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(mmi)
+	var rmmi := MultiMeshInstance3D.new(); rmmi.name = "RightGuardrailReflectors"; rmmi.multimesh = rmm; rmmi.material_override = rmat; rmmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(rmmi)
 
 
 func _add_beam(parent: Node3D, p0: Vector3, p1: Vector3, thick: float, mat: Material) -> void:
@@ -949,7 +948,7 @@ func _build_start_finish_gantry() -> void:
 	sign_mat.emission_enabled = true
 	sign_mat.emission_texture = load("res://assets/textures_a8/gantry_banner_a8.jpg")
 	sign_mat.emission_energy_multiplier = 0.62
-	sign_mat.metallic = 0.25; sign_mat.roughness = 0.28; sign_mat.clearcoat_enabled = true; sign_mat.clearcoat = 0.40
+	sign_mat.metallic = 0.25; sign_mat.roughness = 0.28; sign_mat.clearcoat_enabled = not mobile_4gb_mode; sign_mat.clearcoat = 0.40
 
 	var amber_pod := StandardMaterial3D.new()
 	amber_pod.albedo_color = Color(1.0, 0.78, 0.40); amber_pod.emission_enabled = true
@@ -1017,7 +1016,9 @@ func _build_start_finish_gantry() -> void:
 		var lm := start_red.duplicate() as StandardMaterial3D
 		gantry_light_mats.append(lm)
 		var lt := MeshInstance3D.new(); lt.mesh = dot_m; lt.rotation.x = PI * 0.5
-		lt.position = Vector3(dx, 4.78, 0.58); lt.material_override = lm; g.add_child(lt)
+		lt.position = Vector3(dx, 4.78, 0.58); lt.material_override = lm; lt.name = "StartLight_%d" % gantry_light_mats.size()
+		g.add_child(lt)
+	_batch_static_node(g, ["StartLight_"], true)
 
 
 func _build_corner_chevrons() -> void:
@@ -1048,8 +1049,8 @@ func _build_corner_chevrons() -> void:
 	for i in range(b_xfs.size()):
 		mm.set_instance_transform(i, b_xfs[i])
 		pm.set_instance_transform(i, p_xfs[i])
-	var mmi := MultiMeshInstance3D.new(); mmi.name = "CornerChevrons"; mmi.multimesh = mm; mmi.material_override = cmat; add_child(mmi)
-	var pmmi := MultiMeshInstance3D.new(); pmmi.name = "ChevronPosts"; pmmi.multimesh = pm; pmmi.material_override = pmat; add_child(pmmi)
+	var mmi := MultiMeshInstance3D.new(); mmi.name = "CornerChevrons"; mmi.multimesh = mm; mmi.material_override = cmat; mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(mmi)
+	var pmmi := MultiMeshInstance3D.new(); pmmi.name = "ChevronPosts"; pmmi.multimesh = pm; pmmi.material_override = pmat; pmmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(pmmi)
 
 
 func _build_grandstand_at(s_mid: float, side: float, length_m: float, label: String) -> void:
@@ -1073,7 +1074,7 @@ func _build_grandstand_at(s_mid: float, side: float, length_m: float, label: Str
 	slate.albedo_color = Color(0.20, 0.22, 0.24); slate.roughness = 0.86
 	var concrete := StandardMaterial3D.new()
 	concrete.albedo_texture = load("res://assets/textures_a8/concrete_arch_a8.jpg")
-	concrete.albedo_color = Color(0.68, 0.68, 0.66); concrete.roughness = 0.90
+	concrete.albedo_color = Color(0.66, 0.68, 0.72); concrete.roughness = 0.86
 	concrete.uv1_scale = Vector3(maxf(3.0, roundf(length_m / 6.0)), 1.0, 1.0)
 	var timber := StandardMaterial3D.new()
 	timber.albedo_texture = load("res://assets/textures_v18/pine_bark/pine_bark_diffuse.jpg")
@@ -1085,7 +1086,7 @@ func _build_grandstand_at(s_mid: float, side: float, length_m: float, label: Str
 	glass_dark.albedo_color = Color(0.08, 0.14, 0.20, 0.88)
 	glass_dark.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	glass_dark.metallic = 0.35; glass_dark.roughness = 0.08
-	glass_dark.clearcoat_enabled = true; glass_dark.clearcoat = 0.90
+	glass_dark.clearcoat_enabled = not mobile_4gb_mode; glass_dark.clearcoat = 0.90
 	var glass_rail := StandardMaterial3D.new()
 	glass_rail.albedo_color = Color(0.62, 0.78, 0.86, 0.30)
 	glass_rail.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -1097,7 +1098,7 @@ func _build_grandstand_at(s_mid: float, side: float, length_m: float, label: Str
 	glass_lounge.albedo_color = Color(0.06, 0.11, 0.16, 0.80)
 	glass_lounge.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	glass_lounge.metallic = 0.55; glass_lounge.roughness = 0.06
-	glass_lounge.clearcoat_enabled = true; glass_lounge.clearcoat = 0.92
+	glass_lounge.clearcoat_enabled = not mobile_4gb_mode; glass_lounge.clearcoat = 0.92
 	var red_seat := StandardMaterial3D.new()
 	red_seat.albedo_color = Color(0.58, 0.10, 0.10); red_seat.roughness = 0.68
 	var seat_dark := StandardMaterial3D.new()
@@ -1292,6 +1293,7 @@ func _build_grandstand_at(s_mid: float, side: float, length_m: float, label: Str
 		var mm_tr := MultiMesh.new(); mm_tr.transform_format = MultiMesh.TRANSFORM_3D; mm_tr.mesh = unit_box; mm_tr.instance_count = tread_xfs.size()
 		for i in range(tread_xfs.size()): mm_tr.set_instance_transform(i, tread_xfs[i])
 		var mmi_tr := MultiMeshInstance3D.new(); mmi_tr.name = label + "_StairTreads"; mmi_tr.multimesh = mm_tr; mmi_tr.material_override = concrete; g.add_child(mmi_tr)
+	_batch_static_node(g, [], true)
 
 
 func _build_asphalt8_trackside() -> void:
@@ -1303,7 +1305,7 @@ func _build_asphalt8_trackside() -> void:
 	# 2. Solid 3D Red/White FIA TecPro Safety Barrier Walls (realistic 1.12m height + weathered tone!)
 	var tp_mat := StandardMaterial3D.new()
 	tp_mat.albedo_texture = load("res://assets/textures_a8/tecpro_barrier_a8.jpg")
-	tp_mat.albedo_color = Color(0.82, 0.82, 0.84)
+	tp_mat.albedo_color = Color(0.84, 0.82, 0.82)
 	tp_mat.normal_enabled = true
 	tp_mat.normal_texture = load("res://assets/textures_a8/tecpro_barrier_normal.jpg")
 	tp_mat.normal_scale = 1.35; tp_mat.roughness = 0.72; tp_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -1447,6 +1449,7 @@ func _build_asphalt8_trackside() -> void:
 		var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.mesh = mesh_r; mm.instance_count = xfs.size()
 		for i in range(xfs.size()): mm.set_instance_transform(i, xfs[i])
 		var mmi := MultiMeshInstance3D.new(); mmi.name = nm; mmi.multimesh = mm; mmi.material_override = m
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mmi.visibility_range_end = vis_d
 		add_child(mmi)
 	_spawn_simple_mm.call(sp_q, sp_a_xfs, sp_mat_a, "SponsorBoardsApex", 380.0)
@@ -1805,17 +1808,189 @@ func _make_low_boulder_variants() -> Array[Dictionary]:
 	]
 
 
+func _batch_static_node(root_node: Node3D, skip_prefixes: Array, disable_shadow: bool) -> void:
+	var groups: Dictionary = {}
+	var to_remove: Array[MeshInstance3D] = []
+	for ch in root_node.get_children():
+		if not (ch is MeshInstance3D):
+			continue
+		var mi := ch as MeshInstance3D
+		var skip := false
+		for pref in skip_prefixes:
+			if str(mi.name).begins_with(str(pref)):
+				skip = true; break
+		if skip or mi.mesh == null:
+			continue
+		var xf := mi.transform
+		var m: Mesh = mi.mesh
+		var ok := true
+		for s in range(m.get_surface_count()):
+			var arr: Array = m.surface_get_arrays(s)
+			if arr.size() <= Mesh.ARRAY_VERTEX or arr[Mesh.ARRAY_VERTEX] == null:
+				continue
+			var v_arr: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var n_arr: PackedVector3Array = arr[Mesh.ARRAY_NORMAL] if arr[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+			if n_arr.size() != v_arr.size():
+				ok = false; break
+			var uv_arr: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV] if arr[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+			var idx_arr: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if (arr.size() > Mesh.ARRAY_INDEX and arr[Mesh.ARRAY_INDEX] != null) else PackedInt32Array()
+			var mat: Material = mi.material_override if mi.material_override != null else mi.get_surface_override_material(s)
+			if mat == null: mat = m.surface_get_material(s)
+			var mkey := str(mat.get_rid().get_id()) if mat != null else "null"
+			if not groups.has(mkey):
+				groups[mkey] = {"mat": mat, "verts": PackedVector3Array(), "norms": PackedVector3Array(), "uvs": PackedVector2Array()}
+			var g_d: Dictionary = groups[mkey]
+			var gv: PackedVector3Array = g_d["verts"]
+			var gn: PackedVector3Array = g_d["norms"]
+			var gu: PackedVector2Array = g_d["uvs"]
+			var nb := xf.basis.inverse().transposed()
+			var has_uv := (uv_arr.size() == v_arr.size())
+			if idx_arr.size() > 0:
+				for ii in range(idx_arr.size()):
+					var k := idx_arr[ii]
+					gv.append(xf * v_arr[k])
+					gn.append((nb * n_arr[k]).normalized())
+					gu.append(uv_arr[k] if has_uv else Vector2.ZERO)
+			else:
+				for k in range(v_arr.size()):
+					gv.append(xf * v_arr[k])
+					gn.append((nb * n_arr[k]).normalized())
+					gu.append(uv_arr[k] if has_uv else Vector2.ZERO)
+			g_d["verts"] = gv; g_d["norms"] = gn; g_d["uvs"] = gu
+		if ok:
+			to_remove.append(mi)
+	for mi in to_remove:
+		root_node.remove_child(mi)
+		mi.queue_free()
+	var b_idx := 0
+	for mkey in groups.keys():
+		var g_d: Dictionary = groups[mkey]
+		var gv: PackedVector3Array = g_d["verts"]
+		if gv.is_empty(): continue
+		var arrays := []; arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = gv; arrays[Mesh.ARRAY_NORMAL] = g_d["norms"]; arrays[Mesh.ARRAY_TEX_UV] = g_d["uvs"]
+		var am := ArrayMesh.new()
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		am.surface_set_material(0, g_d["mat"])
+		var bmi := MeshInstance3D.new()
+		bmi.name = "StaticBatch_%d" % b_idx
+		bmi.mesh = am
+		if disable_shadow:
+			bmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root_node.add_child(bmi)
+		b_idx += 1
+
+
+func _is_under_wheel(node: Node) -> bool:
+	var cur: Node = node
+	while cur != null:
+		var nm := String(cur.name)
+		if nm == "Wheel_FL" or nm == "Wheel_FR" or nm == "Wheel_RL" or nm == "Wheel_RR":
+			return true
+		cur = cur.get_parent()
+	return false
+
+
+func _batch_car_subtree(root_node: Node3D, skip_wheels: bool) -> void:
+	var groups: Dictionary = {}
+	var to_remove: Array[MeshInstance3D] = []
+	var stack: Array[Node] = [root_node]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D:
+			var mi := cur as MeshInstance3D
+			if mi.mesh != null and (not skip_wheels or not _is_under_wheel(mi)):
+				var rel_xf := Transform3D.IDENTITY
+				var walk: Node = mi
+				while walk != null and walk != root_node:
+					if walk is Node3D:
+						rel_xf = (walk as Node3D).transform * rel_xf
+					walk = walk.get_parent()
+				var m: Mesh = mi.mesh
+				var ok := true
+				for s in range(m.get_surface_count()):
+					var arr: Array = m.surface_get_arrays(s)
+					if arr.size() <= Mesh.ARRAY_VERTEX or arr[Mesh.ARRAY_VERTEX] == null:
+						continue
+					var v_arr: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+					var n_arr: PackedVector3Array = arr[Mesh.ARRAY_NORMAL] if arr[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+					if n_arr.size() != v_arr.size():
+						ok = false; break
+					var uv_arr: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV] if arr[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+					var idx_arr: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if (arr.size() > Mesh.ARRAY_INDEX and arr[Mesh.ARRAY_INDEX] != null) else PackedInt32Array()
+					var mat: Material = mi.material_override if mi.material_override != null else mi.get_surface_override_material(s)
+					if mat == null: mat = m.surface_get_material(s)
+					var mkey := str(mat.get_rid().get_id()) if mat != null else "null"
+					if not groups.has(mkey):
+						groups[mkey] = {"mat": mat, "verts": PackedVector3Array(), "norms": PackedVector3Array(), "uvs": PackedVector2Array()}
+					var g_d: Dictionary = groups[mkey]
+					var gv: PackedVector3Array = g_d["verts"]
+					var gn: PackedVector3Array = g_d["norms"]
+					var gu: PackedVector2Array = g_d["uvs"]
+					var nb := rel_xf.basis.inverse().transposed()
+					var has_uv := (uv_arr.size() == v_arr.size())
+					if idx_arr.size() > 0:
+						for ii in range(idx_arr.size()):
+							var k := idx_arr[ii]
+							gv.append(rel_xf * v_arr[k])
+							gn.append((nb * n_arr[k]).normalized())
+							gu.append(uv_arr[k] if has_uv else Vector2.ZERO)
+					else:
+						for k in range(v_arr.size()):
+							gv.append(rel_xf * v_arr[k])
+							gn.append((nb * n_arr[k]).normalized())
+							gu.append(uv_arr[k] if has_uv else Vector2.ZERO)
+					g_d["verts"] = gv; g_d["norms"] = gn; g_d["uvs"] = gu
+				if ok:
+					to_remove.append(mi)
+		for ch in cur.get_children():
+			stack.append(ch)
+	for mi in to_remove:
+		if is_instance_valid(mi):
+			mi.visible = false
+			mi.mesh = null
+	if groups.is_empty(): return
+	var bmi := MeshInstance3D.new()
+	bmi.name = "CarBatchMesh"
+	bmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var am := ArrayMesh.new()
+	var sidx := 0
+	for mkey in groups.keys():
+		var g_d: Dictionary = groups[mkey]
+		var gv: PackedVector3Array = g_d["verts"]
+		if gv.is_empty(): continue
+		var arrays := []; arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = gv; arrays[Mesh.ARRAY_NORMAL] = g_d["norms"]; arrays[Mesh.ARRAY_TEX_UV] = g_d["uvs"]
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		am.surface_set_material(sidx, g_d["mat"])
+		sidx += 1
+	bmi.mesh = am
+	root_node.add_child(bmi)
+
+
+func _batch_player_car_mobile(body: Node3D) -> void:
+	if body == null: return
+	_batch_car_subtree(body, true)
+	for wk in ["FL", "FR", "RL", "RR"]:
+		var wn := body.find_child("Wheel_" + wk, true, false)
+		if wn is Node3D:
+			_batch_car_subtree(wn as Node3D, false)
+
+
 func _build_low_forest() -> void:
-	# Studio-clean botanical European Alps conifer cutouts (spruce, sunlit golden larch, blue spruce)
+	# Lean Asphalt 8 Alps Mobile Forest & Trackside Scenery (~20K total tris instead of 3.56M tris!!):
+	# - Volumetric 3-plane conifer cutouts (6 tris/tree, crisp warm sunlit spruce/golden larch/blue pine)
+	# - 80-tri faceted granite mossy boulders (62x lighter than 1,400-tri Polyhaven rocks!)
+	# - 6-tri crossed botanical undergrowth cards (325x lighter than scanned fern/shrub/grass meshes!)
 	var card_paths := [
 		"res://assets/textures_a8/fir_spruce_a8.png",
 		"res://assets/textures_a8/fir_larch_a8.png",
 		"res://assets/textures_a8/fir_blue_spruce_a8.png",
 	]
 	var card_tints := [
-		Color(0.92, 0.98, 0.90),  # Rich emerald spruce
-		Color(1.04, 0.96, 0.78),  # Warm golden alpine larch
-		Color(0.84, 0.96, 1.04),  # Cool blue-green pine
+		Color(0.92, 1.00, 0.90),
+		Color(1.06, 0.96, 0.74),
+		Color(0.84, 0.96, 1.08),
 	]
 	var tree_shader := load("res://shaders/tree_card_low.gdshader")
 	var fir_mats: Array[ShaderMaterial] = []
@@ -1825,256 +2000,154 @@ func _build_low_forest() -> void:
 		fm.set_shader_parameter("albedo_tex", load(card_paths[ci]))
 		fm.set_shader_parameter("sun_dir", env_sun_dir)
 		fm.set_shader_parameter("tint_mod", card_tints[ci])
-		fm.set_shader_parameter("alpha_cutoff", 0.45)
-		fm.set_shader_parameter("wind_strength", 0.018)
+		fm.set_shader_parameter("alpha_cutoff", 0.44)
+		fm.set_shader_parameter("wind_strength", 0.015)
 		fir_mats.append(fm)
 
-	# Real CC0 Polyhaven mossy granite boulders (keeping authentic scanned 1K mossy rock PBR!)
-	var ph_b1 := _extract_glb_meshes("res://assets/models_v18_lods/ph_boulder_01_lod.glb")
-	var ph_b2 := _extract_glb_meshes("res://assets/models_v18_lods/ph_boulder_02_lod.glb")
-	var ph_b3 := _extract_glb_meshes("res://assets/models_v18_lods/ph_boulder_03_lod.glb")
-	var ph_scree := _extract_glb_centered("res://assets/models_v18_lods/rock_moss_set_01_lod.glb")
-	var ph_ferns := _extract_glb_centered("res://assets/models_v18_lods/ph_fern_lod.glb")
-	var ph_shrubs := _extract_glb_centered("res://assets/models_v18_lods/ph_shrub_lod.glb")
-	var ph_grass := _extract_glb_centered("res://assets/models_v18_lods/ph_grass_lod.glb")
-
-	# Lift mossy boulder diffuse slightly so scanned granite/moss detail pops vividly beside emerald ferns!
-	var rock_mat_1 := StandardMaterial3D.new()
-	rock_mat_1.albedo_texture = load("res://assets/models_v18_lods/ph_boulder_01_lod_rock_moss_set_01_diff_1k.jpg")
-	rock_mat_1.albedo_color = Color(1.10, 1.09, 1.04)
-	rock_mat_1.normal_enabled = true
-	rock_mat_1.normal_texture = load("res://assets/models_v18_lods/ph_boulder_01_lod_rock_moss_set_01_nor_gl_1k.jpg")
-	rock_mat_1.normal_scale = 1.75
-	rock_mat_1.roughness = 0.86
-	rock_mat_1.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
-
-	var rock_mat_2 := StandardMaterial3D.new()
-	rock_mat_2.albedo_texture = load("res://assets/models_v18_lods/ph_boulder_03_lod_rock_moss_set_02_diff_1k.jpg")
-	rock_mat_2.albedo_color = Color(1.10, 1.09, 1.04)
-	rock_mat_2.normal_enabled = true
-	rock_mat_2.normal_texture = load("res://assets/models_v18_lods/ph_boulder_03_lod_rock_moss_set_02_nor_gl_1k.jpg")
-	rock_mat_2.normal_scale = 1.75
-	rock_mat_2.roughness = 0.86
-	rock_mat_2.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
+	var rock_mat := StandardMaterial3D.new()
+	rock_mat.albedo_texture = load("res://assets/textures_mobile/mossy_rock_diffuse.jpg")
+	rock_mat.albedo_color = Color(1.06, 1.06, 1.02)
+	rock_mat.roughness = 0.88
+	rock_mat.vertex_color_use_as_albedo = true
+	var boulder_variants := _make_low_boulder_variants()
 
 	var fast_fol := load("res://shaders/foliage_lod_fast.gdshader")
 	var fern_mat := ShaderMaterial.new(); fern_mat.shader = fast_fol
 	fern_mat.set_shader_parameter("albedo_tex", load("res://assets/models_v2/ph_fern_fern_02_diff_1k.png"))
-	fern_mat.set_shader_parameter("sun_dir", env_sun_dir)
-	fern_mat.set_shader_parameter("tint_mod", Color(0.76, 0.90, 0.72))
-	fern_mat.set_shader_parameter("alpha_cutoff", 0.30)
-	fern_mat.set_shader_parameter("wind_strength", 0.025)
-	fern_mat.set_shader_parameter("local_height", 0.36)
-	fern_mat.set_shader_parameter("fade_start", 118.0)
-	fern_mat.set_shader_parameter("fade_end", 175.0)
+	fern_mat.set_shader_parameter("tint_mod", Color(0.76, 0.96, 0.68))
+	fern_mat.set_shader_parameter("alpha_cutoff", 0.34)
+	fern_mat.set_shader_parameter("local_height", 1.2)
+	fern_mat.set_shader_parameter("fade_start", 75.0)
+	fern_mat.set_shader_parameter("fade_end", 125.0)
 
 	var shrub_mat := ShaderMaterial.new(); shrub_mat.shader = fast_fol
 	shrub_mat.set_shader_parameter("albedo_tex", load("res://assets/models_v2/ph_shrub_shrub_02_diff_1k.png"))
-	shrub_mat.set_shader_parameter("sun_dir", env_sun_dir)
-	shrub_mat.set_shader_parameter("tint_mod", Color(0.74, 0.86, 0.68))
-	shrub_mat.set_shader_parameter("alpha_cutoff", 0.32)
-	shrub_mat.set_shader_parameter("wind_strength", 0.028)
-	shrub_mat.set_shader_parameter("local_height", 1.55)
-	shrub_mat.set_shader_parameter("fade_start", 125.0)
-	shrub_mat.set_shader_parameter("fade_end", 185.0)
+	shrub_mat.set_shader_parameter("tint_mod", Color(0.74, 0.92, 0.64))
+	shrub_mat.set_shader_parameter("alpha_cutoff", 0.34)
+	shrub_mat.set_shader_parameter("local_height", 1.6)
+	shrub_mat.set_shader_parameter("fade_start", 90.0)
+	shrub_mat.set_shader_parameter("fade_end", 145.0)
 
 	var grass_mat := ShaderMaterial.new(); grass_mat.shader = fast_fol
 	grass_mat.set_shader_parameter("albedo_tex", load("res://assets/models_v2/ph_grass_grass_medium_01_diff_1k.png"))
-	grass_mat.set_shader_parameter("sun_dir", env_sun_dir)
-	grass_mat.set_shader_parameter("tint_mod", Color(0.80, 0.92, 0.66))
-	grass_mat.set_shader_parameter("alpha_cutoff", 0.30)
-	grass_mat.set_shader_parameter("wind_strength", 0.020)
-	grass_mat.set_shader_parameter("local_height", 0.16)
-	grass_mat.set_shader_parameter("fade_start", 75.0)
-	grass_mat.set_shader_parameter("fade_end", 125.0)
+	grass_mat.set_shader_parameter("tint_mod", Color(0.82, 0.96, 0.62))
+	grass_mat.set_shader_parameter("alpha_cutoff", 0.34)
+	grass_mat.set_shader_parameter("local_height", 0.65)
+	grass_mat.set_shader_parameter("fade_start", 55.0)
+	grass_mat.set_shader_parameter("fade_end", 98.0)
 
-	# Keep the 2 lushest variants per species -> slashes MMI draw calls in half while staying organic!
-	var ph_ferns_lean: Array[Dictionary] = []
-	for fp_item in ph_ferns:
-		if "fern_02_b" in str(fp_item["name"]) or "fern_02_c" in str(fp_item["name"]):
-			ph_ferns_lean.append(fp_item)
-	if ph_ferns_lean.is_empty(): ph_ferns_lean = ph_ferns
-	var ph_grass_lean: Array[Dictionary] = []
-	for gp_item in ph_grass:
-		if "large_a" in str(gp_item["name"]) or "large_c" in str(gp_item["name"]):
-			ph_grass_lean.append(gp_item)
-	if ph_grass_lean.is_empty(): ph_grass_lean = ph_grass
-	var ph_scree_lean: Array[Dictionary] = []
-	for sc_item in ph_scree:
-		if "rock04" in str(sc_item["name"]) or "rock03" in str(sc_item["name"]):
-			ph_scree_lean.append(sc_item)
-	if ph_scree_lean.is_empty(): ph_scree_lean = ph_scree
-
-	var parts_a: Array[Dictionary] = [{"name": "FirA", "mesh": _make_low_fir_card_mesh(17.5, 11.4), "transform": Transform3D.IDENTITY}]
-	var parts_b: Array[Dictionary] = [{"name": "FirB", "mesh": _make_low_fir_card_mesh(16.8, 10.6), "transform": Transform3D.IDENTITY}]
-	var parts_c: Array[Dictionary] = [{"name": "FirC", "mesh": _make_low_fir_card_mesh(18.6, 11.8), "transform": Transform3D.IDENTITY}]
+	var parts_a: Array[Dictionary] = [{"name": "FirA", "mesh": _make_low_fir_card_mesh(18.0, 12.2), "transform": Transform3D.IDENTITY}]
+	var parts_b: Array[Dictionary] = [{"name": "FirB", "mesh": _make_low_fir_card_mesh(17.0, 11.4), "transform": Transform3D.IDENTITY}]
+	var parts_c: Array[Dictionary] = [{"name": "FirC", "mesh": _make_low_fir_card_mesh(19.2, 12.8), "transform": Transform3D.IDENTITY}]
+	var fern_card: Array[Dictionary] = [{"name": "FernC", "mesh": _make_low_fir_card_mesh(1.15, 1.55), "transform": Transform3D.IDENTITY}]
+	var shrub_card: Array[Dictionary] = [{"name": "ShrubC", "mesh": _make_low_fir_card_mesh(1.65, 2.35), "transform": Transform3D.IDENTITY}]
+	var grass_card: Array[Dictionary] = [{"name": "GrassC", "mesh": _make_low_fir_card_mesh(0.68, 1.05), "transform": Transform3D.IDENTITY}]
 
 	var road_a: Array[Transform3D] = []; var road_b: Array[Transform3D] = []; var road_c: Array[Transform3D] = []
 	var val_a: Array[Transform3D] = []; var val_b: Array[Transform3D] = []; var val_c: Array[Transform3D] = []
-	var b1_xfs: Array[Transform3D] = []; var b2_xfs: Array[Transform3D] = []; var b3_xfs: Array[Transform3D] = []
-	var scree_xfs: Array[Transform3D] = []
+	var b_xfs: Array[Transform3D] = []
 	var fern_xfs: Array[Transform3D] = []
 	var shrub_xfs: Array[Transform3D] = []
 	var grass_xfs: Array[Transform3D] = []
 
 	var hw := ROAD_WIDTH * 0.5
-	for i in range(1550):
+	for i in range(960):
 		var s := rng.randf_range(0.0, total_len)
-		var is_left := rng.randf() < 0.62
-		var lat := rng.randf_range(-(hw + 22.5), -(hw + 6.4)) if is_left else rng.randf_range(hw + 7.2, hw + 22.5)
+		var is_left := rng.randf() < 0.60
+		var lat := rng.randf_range(-(hw + 24.5), -(hw + 6.8)) if is_left else rng.randf_range(hw + 7.6, hw + 24.5)
 		if is_left and (s < 122.0 or s > total_len - 40.0) and lat > -(hw + 18.5):
+			continue
+		# Keep scenic mountain vista corridor slightly open straight ahead of Start/Finish!
+		if not is_left and s > 105.0 and s < 235.0 and lat < hw + 13.0:
 			continue
 		var p := track_center(s) + track_right(s) * lat
 		p.y += _terrain_height_offset(s, lat) - 1.45
-		if _is_near_any_road(p, hw + 5.8) or _is_near_cam(p, 5.5): continue
-		var sc := rng.randf_range(0.84, 1.38)
-		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.95, 1.24), sc)), p)
+		if _is_near_any_road(p, hw + 6.0) or _is_near_cam(p, 5.5): continue
+		var sc := rng.randf_range(0.82, 1.32)
+		if not is_left and s > 90.0 and s < 280.0:
+			sc *= 0.80
+		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.92, 1.18), sc)), p)
 		var pk := rng.randi() % 3
 		if pk == 0: road_a.append(xf)
 		elif pk == 1: road_b.append(xf)
 		else: road_c.append(xf)
 
-	for i in range(1250):
+	for i in range(680):
 		var ang := rng.randf_range(0.0, TAU)
-		var rad := lerpf(40.0, 540.0, pow(rng.randf(), 0.72))
+		var rad := lerpf(48.0, 520.0, pow(rng.randf(), 0.72))
 		var vx := 167.0 + cos(ang) * rad
 		var vz := -20.0 + sin(ang) * rad
 		var vp := Vector3(vx, 0.0, vz)
 		if _is_near_any_road(vp, hw + 22.0): continue
 		vp.y = _valley_height(vx, vz) - 1.8
-		var vsc := rng.randf_range(1.12, 1.88)
-		var vxf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(vsc * 1.06, vsc * rng.randf_range(1.0, 1.28), vsc * 1.06)), vp)
+		var vsc := rng.randf_range(1.25, 2.05)
+		var vxf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(vsc * 1.12, vsc * rng.randf_range(0.95, 1.24), vsc * 1.12)), vp)
 		var vpk := rng.randi() % 3
 		if vpk == 0: val_a.append(vxf)
 		elif vpk == 1: val_b.append(vxf)
 		else: val_c.append(vxf)
 
-	# Helper to check if inside flat Grandstand/Pavilion paddock terrace (keep right-side lush!)
 	var _in_paddock_left := func(s_val: float, l_val: float) -> bool:
 		return l_val < 0.0 and (s_val < 118.0 or s_val > total_len - 46.0) and l_val > -(hw + 16.5)
 
-	# 1. REAL CC0 Polyhaven mossy granite boulders seated PROUDLY on BOTH slopes (center-origin GLBs!)
-	for i in range(260):
+	for i in range(180):
 		var s := rng.randf_range(0.0, total_len)
-		var is_l := rng.randf() < 0.62
-		var lat := rng.randf_range(-(hw + 11.5), -(hw + 2.8)) if is_l else rng.randf_range(hw + 2.3, hw + 8.5)
+		var is_l := rng.randf() < 0.58
+		var lat := rng.randf_range(-(hw + 11.5), -(hw + 3.0)) if is_l else rng.randf_range(hw + 2.4, hw + 8.5)
 		if _in_paddock_left.call(s, lat): continue
-		var sc := rng.randf_range(0.68, 1.42)
+		var sc := rng.randf_range(0.75, 1.65)
 		var p := track_center(s) + track_right(s) * lat
-		var g_here := _terrain_height_offset(s, lat)
-		# Boulder GLB origin is near its center (pos.y ≈ -0.46..-0.66) -> seat flush at +sc*0.24 so mossy granite shows proudly!
-		p.y += g_here + sc * 0.24
-		if _is_near_any_road(p, hw + 1.9) or _is_near_cam(p, 2.8): continue
-		var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.82, 1.15), sc)), p)
-		var pk := i % 3
-		if pk == 0: b1_xfs.append(xf)
-		elif pk == 1: b2_xfs.append(xf)
-		else: b3_xfs.append(xf)
-		# Cluster 2 BIG lush real Polyhaven sword ferns (real 0.9–1.6m!) around every mossy boulder!
-		for _fi in range(2):
-			var fl := lat + rng.randf_range(-1.6, 1.6)
-			var fs := _wrap_s(s + rng.randf_range(-2.4, 2.4))
-			if absf(fl) < hw + 1.65 or _in_paddock_left.call(fs, fl): continue
-			var fp := track_center(fs) + track_right(fs) * fl
-			fp.y += _terrain_height_offset(fs, fl) - 0.04
-			if _is_near_any_road(fp, hw + 1.55): continue
-			var fsc := rng.randf_range(2.6, 4.4)
-			fern_xfs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(fsc, fsc * rng.randf_range(0.95, 1.35), fsc)), fp))
+		p.y += _terrain_height_offset(s, lat) + sc * 0.22
+		if _is_near_any_road(p, hw + 2.0) or _is_near_cam(p, 2.8): continue
+		b_xfs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.78, 1.12), sc)), p))
 
-	# 2. REAL CC0 Polyhaven mossy scree stones hugging BOTH curb & guardrail slopes!
-	for i in range(360):
-		var s := rng.randf_range(0.0, total_len)
-		var lat := rng.randf_range(-(hw + 6.5), -(hw + 2.0)) if rng.randf() < 0.56 else rng.randf_range(hw + 1.85, hw + 5.8)
-		if _in_paddock_left.call(s, lat): continue
-		var p := track_center(s) + track_right(s) * lat
-		var sc := rng.randf_range(0.45, 0.96)
-		p.y += _terrain_height_offset(s, lat) + sc * 0.12
-		if _is_near_any_road(p, hw + 1.75): continue
-		scree_xfs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.75, 1.1), sc)), p))
-
-	# 3. REAL CC0 Polyhaven lush sword ferns (2.5-4.3x -> real 0.95-1.65m height!) carpeting BOTH embankments!
-	for i in range(2100):
+	for i in range(620):
 		var s := rng.randf_range(0.0, total_len)
 		var is_l := rng.randf() < 0.56
-		var lat := rng.randf_range(-(hw + 11.8), -(hw + 2.0)) if is_l else rng.randf_range(hw + 1.85, hw + 10.5)
+		var lat := rng.randf_range(-(hw + 11.0), -(hw + 2.1)) if is_l else rng.randf_range(hw + 1.9, hw + 10.0)
+		if _in_paddock_left.call(s, lat): continue
+		var p := track_center(s) + track_right(s) * lat
+		p.y += _terrain_height_offset(s, lat) - 0.05
+		if _is_near_any_road(p, hw + 1.7): continue
+		var fsc := rng.randf_range(0.85, 1.45)
+		fern_xfs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(fsc, fsc * rng.randf_range(0.9, 1.25), fsc)), p))
+
+	for i in range(240):
+		var s := rng.randf_range(0.0, total_len)
+		var is_l := rng.randf() < 0.58
+		var lat := rng.randf_range(-(hw + 15.5), -(hw + 4.2)) if is_l else rng.randf_range(hw + 3.6, hw + 14.0)
+		if _in_paddock_left.call(s, lat): continue
+		var p := track_center(s) + track_right(s) * lat
+		p.y += _terrain_height_offset(s, lat) - 0.12
+		if _is_near_any_road(p, hw + 3.1): continue
+		var ssc := rng.randf_range(0.9, 1.45)
+		shrub_xfs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(ssc, ssc * rng.randf_range(0.9, 1.2), ssc)), p))
+
+	for i in range(420):
+		var s := rng.randf_range(0.0, total_len)
+		var is_l := rng.randf() < 0.52
+		var lat := rng.randf_range(-(hw + 7.5), -(hw + 2.0)) if is_l else rng.randf_range(hw + 1.7, hw + 6.8)
 		if _in_paddock_left.call(s, lat): continue
 		var p := track_center(s) + track_right(s) * lat
 		p.y += _terrain_height_offset(s, lat) - 0.04
-		if _is_near_any_road(p, hw + 1.65): continue
-		var fsc := rng.randf_range(2.5, 4.3)
-		fern_xfs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(fsc, fsc * rng.randf_range(0.95, 1.38), fsc)), p))
-
-	# 4. REAL CC0 Polyhaven woodland shrubs (real 1.3x1.7m!) anchoring bank toes & conifer skirts!
-	for i in range(620):
-		var s := rng.randf_range(0.0, total_len)
-		var is_l := rng.randf() < 0.58
-		var lat := rng.randf_range(-(hw + 16.0), -(hw + 4.2)) if is_l else rng.randf_range(hw + 3.6, hw + 14.5)
-		if _in_paddock_left.call(s, lat): continue
-		var p := track_center(s) + track_right(s) * lat
-		p.y += _terrain_height_offset(s, lat) - 0.14
-		if _is_near_any_road(p, hw + 3.1): continue
-		var ssc := rng.randf_range(0.95, 1.72)
-		shrub_xfs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(ssc, ssc * rng.randf_range(0.9, 1.25), ssc)), p))
-
-	# 5. REAL CC0 Polyhaven meadow grass tufts (2.8-4.8x -> real 0.45-0.80m!) hugging curbs, boulders & guardrails!
-	for i in range(1600):
-		var s := rng.randf_range(0.0, total_len)
-		var is_l := rng.randf() < 0.52
-		var lat := rng.randf_range(-(hw + 8.5), -(hw + 1.95)) if is_l else rng.randf_range(hw + 1.65, hw + 7.5)
-		if _in_paddock_left.call(s, lat): continue
-		var p := track_center(s) + track_right(s) * lat
-		p.y += _terrain_height_offset(s, lat) - 0.03
-		if _is_near_any_road(p, hw + 1.55): continue
-		var gsc := rng.randf_range(2.8, 4.8)
-		grass_xfs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(gsc, gsc * rng.randf_range(0.95, 1.38), gsc)), p))
-
-	# Extra hero framing ferns, mossy boulders & shrubs along Start/Finish right guardrail AND Curve 185m left bank!
-	for hs in range(16, 102, 3):
-		var fs := float(hs) + rng.randf_range(-0.9, 0.9)
-		var fl := hw + rng.randf_range(1.9, 4.6)
-		var fp := track_center(fs) + track_right(fs) * fl
-		fp.y += _terrain_height_offset(fs, fl) - 0.03
-		var fsc := rng.randf_range(3.0, 4.8)
-		fern_xfs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(fsc, fsc * 1.28, fsc)), fp))
-		if hs % 6 == 0:
-			var bl := hw + rng.randf_range(2.4, 4.4)
-			var bp := track_center(fs) + track_right(fs) * bl
-			var bsc := rng.randf_range(0.75, 1.18)
-			bp.y += _terrain_height_offset(fs, bl) + bsc * 0.14
-			b1_xfs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(bsc, bsc * 0.95, bsc)), bp))
-	for cs in range(175, 285, 3):
-		var fs := float(cs) + rng.randf_range(-0.9, 0.9)
-		var fl := -(hw + rng.randf_range(2.1, 6.2))
-		var fp := track_center(fs) + track_right(fs) * fl
-		fp.y += _terrain_height_offset(fs, fl) - 0.04
-		var fsc := rng.randf_range(3.0, 4.9)
-		fern_xfs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(fsc, fsc * 1.32, fsc)), fp))
-		if cs % 9 == 0:
-			var bl := -(hw + rng.randf_range(2.9, 6.2))
-			var bp := track_center(fs) + track_right(fs) * bl
-			var bsc := rng.randf_range(0.85, 1.42)
-			bp.y += _terrain_height_offset(fs, bl) + bsc * 0.26
-			b3_xfs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(bsc, bsc * 1.0, bsc)), bp))
+		if _is_near_any_road(p, hw + 1.6): continue
+		var gsc := rng.randf_range(0.9, 1.45)
+		grass_xfs.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(gsc, gsc * rng.randf_range(0.9, 1.25), gsc)), p))
 
 	print("LOW_FOREST_COUNTS: road_trees=", road_a.size() + road_b.size() + road_c.size(),
 		" valley_trees=", val_a.size() + val_b.size() + val_c.size(),
-		" boulders=", b1_xfs.size() + b2_xfs.size() + b3_xfs.size(),
-		" scree=", scree_xfs.size(), " ferns=", fern_xfs.size(),
+		" boulders=", b_xfs.size(), " ferns=", fern_xfs.size(),
 		" shrubs=", shrub_xfs.size(), " grass=", grass_xfs.size())
-	_spawn_mm(parts_a, road_a, fir_mats[0], false, "LowFir_A", {}, 480.0, 1)
-	_spawn_mm(parts_b, road_b, fir_mats[1], false, "LowFir_B", {}, 480.0, 1)
-	_spawn_mm(parts_c, road_c, fir_mats[2], false, "LowFir_C", {}, 480.0, 1)
+	_spawn_mm(parts_a, road_a, fir_mats[0], false, "LowFir_A", {}, 420.0, 1)
+	_spawn_mm(parts_b, road_b, fir_mats[1], false, "LowFir_B", {}, 420.0, 1)
+	_spawn_mm(parts_c, road_c, fir_mats[2], false, "LowFir_C", {}, 420.0, 1)
 	_spawn_mm(parts_a, val_a, fir_mats[0], false, "LowValleyFir_A", {}, 0.0, 1)
 	_spawn_mm(parts_b, val_b, fir_mats[1], false, "LowValleyFir_B", {}, 0.0, 1)
 	_spawn_mm(parts_c, val_c, fir_mats[2], false, "LowValleyFir_C", {}, 0.0, 1)
-	_spawn_mm(ph_b1, b1_xfs, rock_mat_1, false, "LowBoulderPH_A", {}, 260.0, 1)
-	_spawn_mm(ph_b2, b2_xfs, rock_mat_1, false, "LowBoulderPH_B", {}, 260.0, 1)
-	_spawn_mm(ph_b3, b3_xfs, rock_mat_2, false, "LowBoulderPH_C", {}, 260.0, 1)
-	_spawn_variant_mm(ph_scree_lean, scree_xfs, rock_mat_1, false, "LowScreePH", 145.0, 1)
-	_spawn_variant_mm(ph_ferns_lean, fern_xfs, fern_mat, false, "LowFernPH", 165.0, 1)
-	_spawn_variant_mm(ph_shrubs, shrub_xfs, shrub_mat, false, "LowShrubPH", 180.0, 1)
-	_spawn_variant_mm(ph_grass_lean, grass_xfs, grass_mat, false, "LowGrassPH", 118.0, 1)
-
+	_spawn_variant_mm(boulder_variants, b_xfs, rock_mat, false, "LowBoulderPH", 220.0, 1)
+	_spawn_mm(fern_card, fern_xfs, fern_mat, false, "LowFernPH", {}, 125.0, 1)
+	_spawn_mm(shrub_card, shrub_xfs, shrub_mat, false, "LowShrubPH", {}, 145.0, 1)
+	_spawn_mm(grass_card, grass_xfs, grass_mat, false, "LowGrassPH", {}, 98.0, 1)
 
 func _build_photogrammetry_nature() -> void:
 	# V18 Bark: real scanned deeply furrowed cinnamon-mossy conifer bark (pine_bark)!
@@ -2469,6 +2542,9 @@ func _build_active_car() -> void:
 	if car_body != null and car_body.get_parent() == car_root:
 		car_root.remove_child(car_body)
 		car_tilt_pivot.add_child(car_body)
+	if mobile_4gb_mode and car_body != null:
+		_batch_player_car_mobile(car_body)
+		_cache_car_wheels(car_body)
 	_build_nitro_flames()
 
 
@@ -2555,9 +2631,9 @@ func _build_nitro_flames() -> void:
 		"sc18":      [Vector3(-0.22, 0.360, 2.435), Vector3(0.22, 0.360, 2.435)],
 	}
 	var tips: Array = tip_map.get(active_car, [Vector3(-0.44, 0.27, 2.22), Vector3(0.44, 0.27, 2.22)])
-	var plume_mesh := _make_nitro_plume_mesh(0.115, 1.32)
-	var inner_mesh := _make_nitro_plume_mesh(0.068, 0.92)
-	var halo_q := QuadMesh.new(); halo_q.size = Vector2(0.46, 0.46)
+	var plume_mesh := _make_nitro_plume_mesh(0.112, 1.55)
+	var inner_mesh := _make_nitro_plume_mesh(0.068, 1.08)
+	var halo_q := QuadMesh.new(); halo_q.size = Vector2(0.48, 0.48)
 
 	for tp in tips:
 		var tpos: Vector3 = tp
@@ -3569,33 +3645,36 @@ func _apply_quality_tier() -> void:
 	if world_env != null:
 		world_env.ssao_enabled = is_ultra and is_fwd
 		world_env.ssil_enabled = is_ultra and is_fwd
-		world_env.glow_enabled = not is_low
+		world_env.glow_enabled = is_ultra
 		world_env.ssr_enabled = false
-		world_env.ambient_light_energy = 0.80 if is_low else (0.76 if is_med else 0.74)
-		world_env.tonemap_exposure = 0.96 if is_low else (0.94 if is_med else 0.94)
-		world_env.tonemap_white = 3.20
-		# Built-in hardware color grading replaces always-on screen-copy shader (HUGE mobile GPU speedup, zero quality loss!)
+		world_env.tonemap_mode = Environment.TONE_MAPPER_ACES
+		world_env.ambient_light_energy = 0.64 if is_low else (0.62 if is_med else 0.66)
+		world_env.tonemap_exposure = 0.95 if is_low else (0.94 if is_med else 0.96)
+		world_env.tonemap_white = 4.80
 		world_env.adjustment_enabled = true
-		world_env.adjustment_contrast = 1.06
-		world_env.adjustment_saturation = 1.14
-		world_env.adjustment_brightness = 1.00
+		world_env.adjustment_contrast = 1.08
+		world_env.adjustment_saturation = 1.16
+		world_env.adjustment_brightness = 0.98
 		if is_low or is_med:
-			world_env.fog_light_color = Color(0.56, 0.64, 0.78)
-			world_env.fog_sun_scatter = 0.24
+			world_env.fog_light_color = Color(0.46, 0.64, 0.88)
+			world_env.fog_sun_scatter = 0.36
 			world_env.fog_aerial_perspective = 0.14
-			world_env.fog_density = 0.00022
+			world_env.fog_density = 0.00018
 	if sun_light != null:
-		sun_light.light_energy = 1.52 if is_low else (1.58 if is_med else 1.68)
-		sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if is_ultra else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-		# Tighter shadow frustum on MEDIUM makes car/road shadows SHARPER while cutting off-screen shadow draw cost!
-		sun_light.directional_shadow_max_distance = 48.0 if is_low else (64.0 if is_med else 135.0)
+		sun_light.light_energy = 1.52 if is_low else (1.56 if is_med else 1.72)
+		sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if is_ultra else DirectionalLight3D.SHADOW_ORTHOGONAL
+		sun_light.directional_shadow_max_distance = 44.0 if is_low else (52.0 if is_med else 135.0)
 	if rain_node != null:
 		rain_node.visible = bool(qi["rain"])
+	if post_mat != null:
+		var want_sh := load("res://shaders/camera_post.gdshader") if is_ultra else load("res://shaders/speed_lines.gdshader")
+		if post_mat.shader != want_sh:
+			post_mat.shader = want_sh
 
-	# Fast shaders on LOW/MEDIUM (cuts 36+ texture taps & 40+ noise octaves per pixel down to 1-3 taps!)
+	# Fast shaders on LOW/MEDIUM across ALL materials including road tarmac!
 	for fm in fast_mode_mats:
 		if fm != null:
-			var use_fast := is_low or (is_med and fm != road_mat)
+			var use_fast := is_low or is_med
 			fm.set_shader_parameter("fast_mode", 1.0 if use_fast else 0.0)
 
 	# Planar Mirror SubViewport: COMPLETELY OFF on LOW/MEDIUM (eliminates 1,861 draws & 1.28M tris/frame!)
@@ -3754,7 +3833,7 @@ func _on_gt_start_race(mode: String) -> void:
 	next_sector = 1; race_finished = false; car_speed = 0.0
 	_drift_combo_pts = 0.0; _drift_idle_t = 0.0; _race_drift_cr = 0
 	_wall_hits = 0; _wall_hit_cd = 0.0
-	nitro_charge = 0.60; nitro_active = false; nitro_norm = 0.0; _backfire_t = 0.0
+	nitro_charge = 0.85; nitro_active = false; nitro_norm = 0.0; _backfire_t = 0.0
 	_cam_shake = 0.0; _cam_sway = 0.0; _cam_pull = 0.0
 	_near_miss_cd = 0.0; _draft_stunt_cd = 0.0; _speed_demon_cd = 0.0; _nitro_stunt_cd = 0.0
 	_last_player_pos = 4 if (gt_profile == null or gt_profile.quality_tier != "ultra") else 6
@@ -4003,7 +4082,7 @@ func _build_post_overlay() -> void:
 	post_rect = ColorRect.new(); post_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	post_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	post_rect.visible = false # Hidden when idle/slow so mobile tile GPUs skip full-screen framebuffer copies!
-	post_mat = ShaderMaterial.new(); post_mat.shader = load("res://shaders/camera_post.gdshader")
+	post_mat = ShaderMaterial.new(); post_mat.shader = load("res://shaders/speed_lines.gdshader" if mobile_4gb_mode else "res://shaders/camera_post.gdshader")
 	post_mat.set_shader_parameter("vignette_strength", 0.22)
 	post_mat.set_shader_parameter("speed_norm", 0.0)
 	post_mat.set_shader_parameter("saturation_boost", 1.04)
@@ -4217,24 +4296,30 @@ func _step_physics(delta: float, gas: float, brake: float, steer_in: float, _leg
 			car_lat = side * max_lat
 			var vn := car_vel.dot(tr) * side
 			if vn > 0.0:
-				car_vel -= tr * (side * vn * 1.25)
-				car_vel *= clampf(1.0 - minf(0.35, vn * 0.025), 0.65, 0.98)
-				car_speed = car_vel.dot(fwd)
-				if _wall_hit_cd <= 0.0 and vn > 3.0:
-					_wall_hits += 1; _wall_hit_cd = 0.75
-					_cam_shake = maxf(_cam_shake, clampf(vn * 0.045, 0.14, 0.42))
+				var tf_flat := Vector3(tf.x, 0.0, tf.z).normalized()
+				var spd_keep := maxf(car_vel.length() * clampf(1.0 - minf(0.14, vn * 0.010), 0.86, 0.96), absf(car_vel.dot(tf_flat)) * 0.92)
+				car_vel = tf_flat * spd_keep - tr * (side * 0.6)
+				# Align nose cleanly along barrier ONLY during active scrape so car never jams nose-first into wall!
+				var tan_heading := atan2(-tf_flat.x, -tf_flat.z)
+				var h_err := wrapf(tan_heading - car_heading, -PI, PI)
+				car_heading += h_err * clampf(delta * 10.0, 0.0, 0.85)
+				fwd = Vector3(-sin(car_heading), 0.0, -cos(car_heading))
+				car_speed = maxf(0.0, car_vel.dot(fwd))
+				if _wall_hit_cd <= 0.0 and vn > 2.5:
+					_wall_hits += 1; _wall_hit_cd = 0.55
+					_cam_shake = maxf(_cam_shake, clampf(vn * 0.032, 0.10, 0.32))
 					if drift_fx:
 						drift_fx.call("emit_sparks", car_pos_world + tr * (side * 0.95) + Vector3.UP * 0.42, -fwd)
 					if race_audio:
-						race_audio.call("trigger_impact", clampf(vn * 0.08, 0.35, 1.0))
+						race_audio.call("trigger_impact", clampf(vn * 0.06, 0.25, 0.85))
 
 		if ai_mgr != null and ai_mgr.active:
 			var push: Vector2 = ai_mgr.soft_collide_player(car_s, car_lat, total_len)
 			if push.length_squared() > 0.0001:
 				var tr := track_right(car_s)
-				car_pos_world += tr * push.y
-				car_lat = clampf(car_lat + push.y, -max_lat, max_lat)
-				car_vel *= 0.96
+				car_pos_world += tr * (push.y * 0.55)
+				car_lat = clampf(car_lat + push.y * 0.55, -max_lat, max_lat)
+				car_vel *= 0.985
 				car_speed = car_vel.dot(fwd)
 				if _wall_hit_cd <= 0.0:
 					_wall_hits += 1; _wall_hit_cd = 0.65
@@ -4509,9 +4594,9 @@ func _process(delta: float) -> void:
 	_cam_shake = move_toward(_cam_shake, 0.0, dt * 1.15)
 	_on_curb_rumble = 1.0 if (absf(car_lat) > ROAD_WIDTH * 0.5 - 1.55 and absf(car_speed) > 10.0) else 0.0
 	if active_cam_idx == 0 and cameras.size() > 0:
-		var base_fov := clampf(gt_profile.camera_fov + (float(CAM_CONFIGS[0]["fov"]) - 45.0), 48.0, 74.0) if gt_profile != null else 60.0
+		var base_fov := clampf(gt_profile.camera_fov + (float(CAM_CONFIGS[0]["fov"]) - 52.0), 50.0, 72.0) if gt_profile != null else 60.0
 		var spd_n := clampf(absf(car_speed) / 76.0, 0.0, 1.2)
-		var target_fov := base_fov + spd_n * 9.5 + nitro_norm * 10.5
+		var target_fov := base_fov + spd_n * 11.5 + nitro_norm * 13.0
 		cameras[0].fov = lerpf(cameras[0].fov, target_fov, clampf(dt * 5.8, 0.0, 1.0))
 		var base_p: Vector3 = CAM_CONFIGS[0]["local_pos"]
 		_cam_sway = lerpf(_cam_sway, car_steer_angle * 0.62 * clampf(absf(car_speed) / 36.0, 0.0, 1.0), clampf(dt * 6.0, 0.0, 1.0))

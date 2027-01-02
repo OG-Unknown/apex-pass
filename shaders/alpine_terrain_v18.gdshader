@@ -1,16 +1,17 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
-// Apex Pass — Sunlit European Alps Meadow Grass & Triplanar Granite Cliff Terrain Shader
+// Apex Pass — Vibrant Sunlit European Alps Meadow & Layered Granite Cliff Terrain Shader
+// Fast mobile filter_linear_mipmap (zero anisotropic cost!) + rich aerial meadow patchwork (NO flat olive sheet!)
 
-uniform sampler2D needle_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D needle_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D moss_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D moss_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D scree_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D scree_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D rock_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D rock_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D needle_albedo : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D needle_normal : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D moss_albedo : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D moss_normal : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D scree_albedo : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D scree_normal : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D rock_albedo : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D rock_normal : hint_normal, filter_linear_mipmap, repeat_enable;
 
 uniform vec3 sun_dir = vec3(0.46, 0.24, -0.85);
 uniform float is_valley = 0.0;
@@ -42,66 +43,72 @@ void fragment() {
 	float cam_dist = length(CAMERA_POSITION_WORLD - v_world_pos);
 	vec3 n = normalize(v_world_norm);
 	float slope = clamp(abs(n.y), 0.0, 1.0);
-	float macro = vnoise(v_world_pos.xz * (is_valley > 0.5 ? 0.015 : 0.065));
-	float mid = vnoise(v_world_pos.xz * (is_valley > 0.5 ? 0.048 : 0.22) + vec2(3.7, 8.2));
-	float n_fade = 1.0 - smoothstep(32.0, 140.0, cam_dist);
+	float macro = vnoise(v_world_pos.xz * (is_valley > 0.5 ? 0.014 : 0.065));
+	float mid = vnoise(v_world_pos.xz * (is_valley > 0.5 ? 0.052 : 0.22) + vec2(3.7, 8.2));
+	float n_fade = 1.0 - smoothstep(28.0, 130.0, cam_dist);
 
-	// Triplanar-friendly cliff coordinates so steep Alpine embankments NEVER stretch vertically!
 	vec2 cliff_uv = vec2((v_world_pos.x + v_world_pos.z) * 0.065, v_world_pos.y * 0.11);
 	float strata = vnoise(vec2(v_world_pos.y * 0.28 + macro * 2.2, (v_world_pos.x - v_world_pos.z) * 0.035));
 	vec3 rk_raw = texture(rock_albedo, cliff_uv).rgb;
-	vec3 granite = mix(vec3(0.32, 0.35, 0.40), vec3(0.56, 0.53, 0.49), strata * 0.72 + mid * 0.28);
-	vec3 cliff_col = mix(granite, rk_raw * vec3(0.62, 0.62, 0.66), 0.34) * mix(0.76, 1.18, macro);
+	vec3 granite = mix(vec3(0.26, 0.31, 0.39), vec3(0.54, 0.50, 0.46), strata * 0.72 + mid * 0.28);
+	vec3 cliff_col = mix(granite, rk_raw * vec3(0.64, 0.65, 0.70), 0.38) * mix(0.72, 1.24, macro);
 
 	vec3 col;
-	vec3 nrm;
+	vec3 nrm = vec3(0.5, 0.5, 1.0);
 	if (is_valley > 0.5) {
-		// Lush sunlit rolling European alpine meadow & deep evergreen forest floor
-		vec2 uv_v1 = v_world_pos.xz * 0.018;
-		vec2 uv_v2 = v_world_pos.xz * 0.058 + vec2(2.1, 4.7);
-		vec3 gr_v = mix(texture(moss_albedo, uv_v1).rgb, texture(moss_albedo, uv_v2).rgb, 0.40);
-		vec3 meadow = mix(vec3(0.11, 0.22, 0.08), vec3(0.24, 0.33, 0.12), macro * 0.72 + mid * 0.28);
-		col = mix(gr_v * vec3(0.74, 0.88, 0.58), meadow, 0.52);
-		float rock_v = 1.0 - smoothstep(0.58, 0.82, slope + (macro - 0.5) * 0.12);
+		// Rich layered Alpine patchwork: deep pine carpets, golden meadows, scree basins & glacial rock ridges!
+		vec2 uv_v1 = v_world_pos.xz * 0.024;
+		vec3 gr_v = texture(moss_albedo, uv_v1).rgb;
+		float patch_m = vnoise(v_world_pos.xz * 0.0085 + vec2(4.2, 1.7));
+		vec3 deep_pine = vec3(0.05, 0.16, 0.07);
+		vec3 lush_meadow = vec3(0.16, 0.34, 0.10);
+		vec3 sunlit_gold = vec3(0.30, 0.38, 0.12);
+		vec3 meadow = mix(deep_pine, lush_meadow, smoothstep(0.20, 0.68, macro));
+		meadow = mix(meadow, sunlit_gold, smoothstep(0.60, 0.92, patch_m) * 0.65);
+		col = mix(gr_v * vec3(0.56, 0.78, 0.44), meadow, 0.54) * mix(0.76, 1.22, mid);
+		float rock_v = 1.0 - smoothstep(0.60, 0.84, slope + (macro - 0.5) * 0.14);
 		col = mix(col, cliff_col, rock_v);
-		nrm = mix(texture(moss_normal, uv_v1).rgb, texture(rock_normal, cliff_uv).rgb, rock_v);
-		NORMAL_MAP_DEPTH = 0.78 * n_fade;
-		ROUGHNESS = 0.90;
-		SPECULAR = 0.08;
+		if (fast_mode < 0.5) {
+			nrm = mix(texture(moss_normal, uv_v1).rgb, texture(rock_normal, cliff_uv).rgb, rock_v);
+			NORMAL_MAP_DEPTH = 0.72 * n_fade;
+		} else {
+			NORMAL_MAP_DEPTH = 0.0;
+		}
+		ROUGHNESS = 0.92;
+		SPECULAR = 0.06;
 	} else {
-		// Roadside sunlit alpine meadow grass, pine needle floor, crisp limestone cliff walls & gravel shoulder
-		vec2 uv1 = v_world_pos.xz * 0.15;
-		vec2 uv2 = v_world_pos.xz * 0.46 + vec2(1.9, 5.4);
-		vec3 grass_base = mix(texture(moss_albedo, uv1).rgb, texture(moss_albedo, uv2).rgb, 0.42);
-		vec3 grass = grass_base * mix(vec3(0.68, 0.86, 0.52), vec3(0.96, 0.94, 0.58), macro * 0.65);
-		vec3 pine_floor = texture(needle_albedo, uv1 * 0.85).rgb * vec3(0.50, 0.48, 0.34);
+		// Crisp roadside sunlit emerald meadow, rich forest litter, sharp Alpine cliffs & pale gravel shoulder!
+		vec2 uv1 = v_world_pos.xz * 0.16;
+		vec3 grass_base = texture(moss_albedo, uv1).rgb;
+		vec3 grass = grass_base * mix(vec3(0.54, 0.88, 0.40), vec3(0.95, 0.94, 0.48), macro * 0.55);
+		vec3 pine_floor = texture(needle_albedo, uv1 * 0.82).rgb * vec3(0.46, 0.42, 0.28);
 
-		float needle_w = smoothstep(0.56, 0.86, macro * 0.6 + mid * 0.4) * 0.34;
-		// Crisp Dolomites/Alps rock exposure on embankment walls (eliminates flat green vertical wall look!)
+		float needle_w = smoothstep(0.58, 0.88, macro * 0.6 + mid * 0.4) * 0.30;
 		float rock_w = 1.0 - smoothstep(0.58, 0.84, slope + (macro - 0.5) * 0.16);
 		col = mix(grass, pine_floor, needle_w);
 		col = mix(col, cliff_col, rock_w);
-		col *= mix(0.84, 1.12, mid);
+		col *= mix(0.82, 1.18, mid);
 
-		vec3 n_gr = texture(moss_normal, uv2).rgb;
-		vec3 n_rk = texture(rock_normal, cliff_uv).rgb;
-		nrm = mix(n_gr, n_rk, rock_w);
-
-		// Clean motorsport gravel runoff shoulder immediately beside red/white FIA curb!
 		float grav_w = clamp(v_color.r, 0.0, 1.0);
-		vec3 grav = texture(scree_albedo, uv2 * 0.85).rgb * vec3(0.64, 0.64, 0.62);
+		vec3 grav = texture(scree_albedo, uv1 * 1.45).rgb * vec3(0.62, 0.64, 0.68);
 		col = mix(col, grav, grav_w * 0.85);
-		nrm = mix(nrm, texture(scree_normal, uv2 * 0.85).rgb, grav_w * 0.65);
-		NORMAL_MAP_DEPTH = (fast_mode > 0.5 ? 1.15 : 1.55) * n_fade;
-		ROUGHNESS = mix(0.88, 0.80, grav_w);
-		SPECULAR = 0.12;
+		if (fast_mode < 0.5) {
+			nrm = mix(texture(moss_normal, uv1).rgb, texture(rock_normal, cliff_uv).rgb, rock_w);
+			nrm = mix(nrm, texture(scree_normal, uv1 * 1.45).rgb, grav_w * 0.60);
+			NORMAL_MAP_DEPTH = 1.25 * n_fade;
+		} else {
+			nrm = texture(moss_normal, uv1).rgb;
+			NORMAL_MAP_DEPTH = 0.85 * n_fade;
+		}
+		ROUGHNESS = mix(0.88, 0.78, grav_w);
+		SPECULAR = 0.10;
 	}
 
-	// Warm golden-hour atmospheric distance haze melting smoothly into the horizon
+	// Crisp cool-blue + warm-sun horizon haze melting smoothly into the Alps!
 	vec3 vdir = normalize(v_world_pos - CAMERA_POSITION_WORLD);
-	float sun_sc = pow(max(dot(vdir, normalize(sun_dir)), 0.0), 3.0);
-	float haze = smoothstep(260.0, 1500.0, cam_dist) * (is_valley > 0.5 ? 0.38 : 0.16);
-	vec3 haze_col = mix(vec3(0.46, 0.58, 0.72), vec3(0.92, 0.72, 0.50), sun_sc * 0.65);
+	float sun_sc = pow(max(dot(vdir, normalize(sun_dir)), 0.0), 2.8);
+	float haze = smoothstep(280.0, 1550.0, cam_dist) * (is_valley > 0.5 ? 0.40 : 0.14);
+	vec3 haze_col = mix(vec3(0.42, 0.60, 0.84), vec3(0.98, 0.78, 0.50), sun_sc * 0.68);
 
 	ALBEDO = mix(col, haze_col, haze);
 	NORMAL_MAP = nrm;

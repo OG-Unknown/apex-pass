@@ -74,55 +74,60 @@ func _ready() -> void:
 
 	# Top-left sleek slanted Motorsport Pill: Position, Lap & Timer
 	var tl := PanelContainer.new()
-	tl.position = Vector2(26, 20)
+	tl.position = Vector2(22, 16)
+	tl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tl.add_theme_stylebox_override("panel", sb)
 	hud_root.add_child(tl)
 
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 1)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tl.add_child(v)
 
 	var top_r := HBoxContainer.new()
-	top_r.add_theme_constant_override("separation", 14)
+	top_r.add_theme_constant_override("separation", 12)
+	top_r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v.add_child(top_r)
 
 	pos_lbl = Label.new()
 	pos_lbl.text = "P1 / 4"
-	pos_lbl.add_theme_font_size_override("font_size", 32)
+	pos_lbl.add_theme_font_size_override("font_size", 30)
 	pos_lbl.add_theme_color_override("font_color", Color(1.0, 0.84, 0.22))
-	pos_lbl.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.65))
+	pos_lbl.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.75))
 	pos_lbl.add_theme_constant_override("shadow_offset_y", 2)
 	top_r.add_child(pos_lbl)
 
 	lap_lbl = Label.new()
 	lap_lbl.text = "LAP  1 / 3"
 	lap_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	lap_lbl.add_theme_font_size_override("font_size", 16)
+	lap_lbl.add_theme_font_size_override("font_size", 15)
 	lap_lbl.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
 	top_r.add_child(lap_lbl)
 
 	time_lbl = Label.new()
 	time_lbl.text = "00:00.00   BEST --:--.--"
-	time_lbl.add_theme_font_size_override("font_size", 13)
-	time_lbl.add_theme_color_override("font_color", Color(0.68, 0.88, 0.96))
+	time_lbl.add_theme_font_size_override("font_size", 12)
+	time_lbl.add_theme_color_override("font_color", Color(0.68, 0.90, 1.0))
 	v.add_child(time_lbl)
 
 	mode_lbl = Label.new()
 	mode_lbl.text = "SERPENT'S CLOVER • 2.0 KM • MEDIUM"
 	mode_lbl.add_theme_font_size_override("font_size", 10)
-	mode_lbl.add_theme_color_override("font_color", Color(0.46, 0.82, 0.96))
+	mode_lbl.add_theme_color_override("font_color", Color(0.46, 0.86, 1.0))
 	v.add_child(mode_lbl)
 
-	# Bottom-right sleek Speedometer + Gear + RPM shift lights + Nitro charge bar
+	# Sleek Speedometer + Gear + RPM shift lights + Nitro charge bar
 	speed_panel = PanelContainer.new()
 	speed_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	speed_panel.offset_left = -212; speed_panel.offset_top = -114
-	speed_panel.offset_right = -24; speed_panel.offset_bottom = -20
+	speed_panel.offset_left = -200; speed_panel.offset_top = -108
+	speed_panel.offset_right = -22; speed_panel.offset_bottom = -18
+	speed_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	speed_panel.add_theme_stylebox_override("panel", sb)
 	hud_root.add_child(speed_panel)
 
 	var sv_outer := VBoxContainer.new()
-	sv_outer.add_theme_constant_override("separation", 4)
+	sv_outer.add_theme_constant_override("separation", 3)
+	sv_outer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	speed_panel.add_child(sv_outer)
 
 	# 8-LED RPM shift light bar
@@ -184,13 +189,15 @@ func _ready() -> void:
 	# Top-right live closed-circuit Minimap
 	var mp := PanelContainer.new()
 	mp.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	mp.offset_left = -180; mp.offset_top = 20
-	mp.offset_right = -24; mp.offset_bottom = 176
+	mp.offset_left = -180; mp.offset_top = 16
+	mp.offset_right = -22; mp.offset_bottom = 174
+	mp.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mp.add_theme_stylebox_override("panel", sb_map)
 	hud_root.add_child(mp)
 
 	map_ctrl = Control.new()
 	map_ctrl.custom_minimum_size = Vector2(132, 132)
+	map_ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	map_ctrl.draw.connect(_draw_minimap)
 	mp.add_child(map_ctrl)
 
@@ -387,20 +394,21 @@ func show_reward(msg: String, col: Color = Color(1.0, 0.88, 0.32)) -> void:
 	_reward_t = 2.4
 
 
-func set_controls_shown(shown: bool, ctrl_mode: String = "wheel") -> void:
+func set_controls_shown(shown: bool, _ctrl_mode: String = "arrows") -> void:
 	if not speed_panel: return
 	if shown:
-		if ctrl_mode == "arrows":
-			# Lower position right above the ◀ ▶ arrow buttons (-140..-28)
-			speed_panel.offset_left = -224; speed_panel.offset_right = -36
-			speed_panel.offset_top = -256; speed_panel.offset_bottom = -162
-		else:
-			# Stack cleanly above the 1.5x bigger 354x354 steering wheel + TDC arc (-384..-18, -368..-2)
-			speed_panel.offset_left = -224; speed_panel.offset_right = -36
-			speed_panel.offset_top = -492; speed_panel.offset_bottom = -398
+		# Dock compactly under the top-right minimap — zero overlap with pedals, arrows, tap zones, or wheel at ANY phone ratio!
+		speed_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+		speed_panel.offset_left = -196; speed_panel.offset_right = -22
+		speed_panel.offset_top = 186; speed_panel.offset_bottom = 282
+		if fps_lbl:
+			fps_lbl.offset_top = 288; fps_lbl.offset_bottom = 310
 	else:
-		speed_panel.offset_left = -212; speed_panel.offset_right = -24
-		speed_panel.offset_top = -114; speed_panel.offset_bottom = -20
+		speed_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+		speed_panel.offset_left = -200; speed_panel.offset_right = -22
+		speed_panel.offset_top = -108; speed_panel.offset_bottom = -18
+		if fps_lbl:
+			fps_lbl.offset_top = 182; fps_lbl.offset_bottom = 204
 
 
 func set_quality_label(tier: String) -> void:

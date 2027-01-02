@@ -5,10 +5,10 @@ uniform sampler2D rain_normal : hint_normal, filter_linear_mipmap, repeat_enable
 uniform sampler2D rain_mask : filter_linear_mipmap, repeat_enable;
 
 // Iconic 1970 Plymouth Superbird Petty Blue (Corporate Blue) high-gloss clearcoat enamel
-uniform vec3 shadow_blue : source_color = vec3(0.022, 0.245, 0.545);
-uniform vec3 base_blue : source_color = vec3(0.050, 0.515, 0.845);
-uniform vec3 crown_sky : source_color = vec3(0.155, 0.680, 0.955);
-uniform vec3 lacquer_sheen : source_color = vec3(0.72, 0.90, 1.00);
+uniform vec3 shadow_blue : source_color = vec3(0.012, 0.165, 0.420);
+uniform vec3 base_blue : source_color = vec3(0.025, 0.365, 0.700);
+uniform vec3 crown_sky : source_color = vec3(0.080, 0.520, 0.860);
+uniform vec3 lacquer_sheen : source_color = vec3(0.68, 0.88, 1.00);
 uniform float flake_scale = 620.0;
 uniform float drop_scale = 2.2;
 

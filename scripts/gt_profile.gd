@@ -30,8 +30,8 @@ var total_drift_cr := 0
 var quality_tier := "medium"       # "low", "medium", "ultra"
 var show_fps := false
 var auto_gas_default := true       # ON by default (gas pedal hidden when ON; toggle in race or Settings)
-var control_mode := "wheel"        # "wheel" (GT3 steering wheel) or "arrows" (Left/Right arrow buttons)
-var camera_fov := 45.0
+var control_mode := "arrows"       # "arrows" (default L/R pads), "tap" (screen halves), or "wheel" (compact tap+drag GT3 wheel)
+var camera_fov := 52.0
 var sfx_volume := 0.85
 
 
@@ -46,8 +46,8 @@ func _ensure_defaults() -> void:
 	level = maxi(1, level)
 	if not (quality_tier in GTDatabase.QUALITY_TIERS):
 		quality_tier = "medium"
-	if control_mode != "wheel" and control_mode != "arrows":
-		control_mode = "wheel"
+	if control_mode != "wheel" and control_mode != "arrows" and control_mode != "tap":
+		control_mode = "arrows"
 	if not ("porsche" in owned_cars):
 		owned_cars.append("porsche")
 	if not GTDatabase.CARS.has(active_car):
@@ -101,8 +101,8 @@ func load_profile() -> void:
 	quality_tier = str(d.get("quality_tier", "medium"))
 	show_fps = bool(d.get("show_fps", false))
 	auto_gas_default = bool(d.get("auto_gas_default", true))
-	control_mode = str(d.get("control_mode", "wheel"))
-	camera_fov = clampf(float(d.get("camera_fov", 45.0)), 38.0, 62.0)
+	control_mode = str(d.get("control_mode", "arrows"))
+	camera_fov = clampf(float(d.get("camera_fov", 52.0)), 42.0, 68.0)
 	sfx_volume = clampf(float(d.get("sfx_volume", 0.85)), 0.0, 1.0)
 	_ensure_defaults()
 

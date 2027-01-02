@@ -752,8 +752,9 @@ func _render_settings() -> void:
 
 	var ch := HBoxContainer.new(); ch.add_theme_constant_override("separation", 10); v.add_child(ch)
 	var ctrl_opts := [
-		["wheel", "STEERING WHEEL", "Smooth horizontal-drag GT3 wheel (±135°)"],
-		["arrows", "LEFT / RIGHT ARROWS", "Big thumb-friendly ◀ ▶ steering buttons"],
+		["arrows", "ARROWS (◀ ▶)", "Instant corner steer pads + Nitro/Brake"],
+		["tap", "TAP SIDES", "Asphalt 8 style: tap left/right screen"],
+		["wheel", "STEER WHEEL", "Compact wheel: tap side or drag ±135°"],
 	]
 	for co in ctrl_opts:
 		var cid := str(co[0])

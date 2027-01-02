@@ -6,10 +6,10 @@ uniform sampler2D rain_mask : filter_linear_mipmap, repeat_enable;
 
 // BADASS Porsche Racing Yellow (liquid-glass enamel pearl calibrated for AgX:
 // warm marigold shadows + electric pure Racing Yellow body + blazing golden crown — ZERO brown/copper!)
-uniform vec3 shadow_amber : source_color = vec3(0.72, 0.44, 0.000);
-uniform vec3 base_yellow : source_color = vec3(1.00, 0.72, 0.002);
-uniform vec3 crown_gold : source_color = vec3(1.00, 0.85, 0.04);
-uniform vec3 pearl_flake : source_color = vec3(1.00, 0.94, 0.45);
+uniform vec3 shadow_amber : source_color = vec3(0.56, 0.28, 0.000);
+uniform vec3 base_yellow : source_color = vec3(0.86, 0.56, 0.000);
+uniform vec3 crown_gold : source_color = vec3(0.95, 0.72, 0.015);
+uniform vec3 pearl_flake : source_color = vec3(1.00, 0.90, 0.35);
 uniform float flake_scale = 560.0;
 uniform float drop_scale = 2.4;
 
